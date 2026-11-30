@@ -32,7 +32,7 @@ jobs:
       - name: Test agent integration
         working-directory: agent
         run: >-
-          go test ./http ./http/proxy ./edge ./edge/scheduler ./edge/stack ./cmd/agent
+          go test ./chisel ./http ./http/proxy ./edge ./edge/scheduler ./edge/stack ./cmd/agent
           -skip '^TestStackManager_performActionOnStack$'
   build:
     needs: test

@@ -96,6 +96,7 @@ type PollService struct {
 	tunnelServerAddr         string
 	tunnelServerFingerprint  string
 	tunnelProxy              string
+	tunnelRoute              string
 	firstPoll                bool
 	alertRules               []pkgmetrics.EdgeAlertRule
 	alertRulesYAML           string
@@ -411,6 +412,11 @@ func (service *PollService) manageUpdateTunnel(environmentStatus client.PollStat
 	if service.tunnelClient == nil {
 		return nil
 	}
+	if environmentStatus.Status == agent.TunnelStatusRequired && environmentStatus.TunnelRoute != service.tunnelRoute && service.tunnelClient.IsTunnelOpen() {
+		if err := service.tunnelClient.CloseTunnel(); err != nil {
+			return err
+		}
+	}
 
 	if environmentStatus.Status == agent.TunnelStatusIdle && service.tunnelClient.IsTunnelOpen() {
 		log.Debug().
@@ -425,7 +431,7 @@ func (service *PollService) manageUpdateTunnel(environmentStatus client.PollStat
 	if environmentStatus.Status == agent.TunnelStatusRequired && !service.tunnelClient.IsTunnelOpen() {
 		log.Debug().Msg("required status detected, creating reverse tunnel")
 
-		if err := service.createTunnel(environmentStatus.Credentials, environmentStatus.Port); err != nil {
+		if err := service.createTunnel(environmentStatus.Credentials, environmentStatus.Port, environmentStatus.TunnelRoute); err != nil {
 			log.Error().Err(err).Msg("unable to create tunnel")
 
 			return err
@@ -435,7 +441,7 @@ func (service *PollService) manageUpdateTunnel(environmentStatus client.PollStat
 	return nil
 }
 
-func (service *PollService) createTunnel(encodedCredentials string, remotePort int) error {
+func (service *PollService) createTunnel(encodedCredentials string, remotePort int, route string) error {
 	decodedCredentials, err := base64.RawStdEncoding.DecodeString(encodedCredentials)
 	if err != nil {
 		return err
@@ -447,6 +453,7 @@ func (service *PollService) createTunnel(encodedCredentials string, remotePort i
 	}
 
 	tunnelConfig := agent.TunnelConfig{
+		Route:             route,
 		LocalAddr:         service.apiServerAddr,
 		ServerAddr:        service.tunnelServerAddr,
 		ServerFingerprint: service.tunnelServerFingerprint,
@@ -458,6 +465,7 @@ func (service *PollService) createTunnel(encodedCredentials string, remotePort i
 	if err := service.tunnelClient.CreateTunnel(tunnelConfig); err != nil {
 		return err
 	}
+	service.tunnelRoute = route
 
 	service.resetActivityTimer()
 	return nil

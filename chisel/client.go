@@ -3,7 +3,10 @@ package chisel
 import (
 	"context"
 	"fmt"
+	"github.com/google/uuid"
+	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -67,6 +70,9 @@ func replaceSchemaWithHTTPS(u string) string {
 
 // CreateTunnel will create a reverse tunnel
 func (client *Client) CreateTunnel(tunnelConfig agent.TunnelConfig) error {
+	if err := validateTunnelRoute(tunnelConfig.Route); err != nil {
+		return err
+	}
 	remote := fmt.Sprintf("R:%s:%s", tunnelConfig.RemotePort, tunnelConfig.LocalAddr)
 
 	log.Debug().
@@ -85,6 +91,9 @@ func (client *Client) CreateTunnel(tunnelConfig agent.TunnelConfig) error {
 		KeepAlive:        tunnelKeepAliveInterval,
 		MaxRetryCount:    tunnelUnlimitedRetries,
 		MaxRetryInterval: tunnelMaxRetryInterval,
+	}
+	if tunnelConfig.Route != "" {
+		config.Headers = http.Header{"X-Edgez-Tunnel-Route": []string{tunnelConfig.Route}}
 	}
 
 	if fips.FIPSMode() {
@@ -112,6 +121,25 @@ func (client *Client) CreateTunnel(tunnelConfig agent.TunnelConfig) error {
 	client.tunnelOpen = true
 	client.mu.Unlock()
 
+	return nil
+}
+
+func validateTunnelRoute(route string) error {
+	if route == "" {
+		return nil
+	} // Compatible with a server without HA routing.
+	parts := strings.Split(route, "/")
+	if len(parts) != 2 {
+		return fmt.Errorf("invalid tunnel owner route")
+	}
+	id, err := strconv.Atoi(parts[0])
+	if err != nil || id <= 0 {
+		return fmt.Errorf("invalid tunnel owner endpoint")
+	}
+	token, err := uuid.Parse(parts[1])
+	if err != nil || token.String() != parts[1] {
+		return fmt.Errorf("invalid tunnel owner generation")
+	}
 	return nil
 }
 
