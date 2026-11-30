@@ -31,7 +31,7 @@ func Start(dataPath, audience string) (*Engine, error) {
 	}
 	addr := os.Getenv("EDGEZ_ACCESS_UI_ADDR")
 	if addr == "" {
-		addr = "127.0.0.1:9081"
+		addr = "0.0.0.0:9081"
 	}
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {

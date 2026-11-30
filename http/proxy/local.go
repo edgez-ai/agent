@@ -51,9 +51,27 @@ func (proxy *LocalProxy) ServeHTTP(rw http.ResponseWriter, request *http.Request
 
 	rw.WriteHeader(res.StatusCode)
 
+	var destination io.Writer = rw
+	if res.ContentLength < 0 {
+		// Docker follow/log/stat responses may stay open indefinitely. Flush their
+		// headers and each copied chunk instead of waiting for net/http's buffer.
+		_ = http.NewResponseController(rw).Flush()
+		destination = flushingWriter{rw}
+	}
+
 	// TODO: resource duplication error: it seems that the body size is different here
 	// from the size retrieve in cluster.go
-	if _, err := io.Copy(rw, res.Body); err != nil {
+	if _, err := io.Copy(destination, res.Body); err != nil {
 		log.Warn().Err(err).Msg("Error copying response body from proxied request")
 	}
+}
+
+type flushingWriter struct{ http.ResponseWriter }
+
+func (writer flushingWriter) Write(data []byte) (int, error) {
+	n, err := writer.ResponseWriter.Write(data)
+	if err == nil {
+		err = http.NewResponseController(writer.ResponseWriter).Flush()
+	}
+	return n, err
 }

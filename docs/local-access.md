@@ -51,16 +51,20 @@ Run Compose from the repository root with `docker compose -f
 deploy/local-access.compose.yaml up -d`. Reuse the existing agent data volume;
 for a new environment, create it with `docker volume create edgez_agent_data`.
 
-The sample binds the host port to `127.0.0.1:9081`. Open
-`https://localhost:9081`, or forward it through SSH from an administrator's
-machine. The container listener uses TLS because it is bound beyond the
+The sample binds the host port to `0.0.0.0:9081` by default. Open
+`https://<edge-host-address>:9081` using a certificate valid for that host.
+Set `EDGEZ_ACCESS_BIND_ADDRESS=127.0.0.1` to restrict the published port to the
+host's loopback, then access it locally or through an SSH forward.
+The container listener uses TLS because it is bound beyond the
 container's loopback. An unencrypted listener is allowed only on loopback inside
 the agent's own network namespace. A non-loopback listener without a readable
 certificate and private key fails startup.
 
 `EDGEZ_ACCESS_ADMIN_TOKEN_FILE` is mandatory and must contain at least 32
-characters. `EDGEZ_ACCESS_UI_ADDR` defaults to `127.0.0.1:9081`. The optional
-`EDGEZ_ACCESS_UI_CERT` and `EDGEZ_ACCESS_UI_KEY` enable TLS. Runtime TLS failures
+characters. `EDGEZ_ACCESS_UI_ADDR` defaults to `0.0.0.0:9081`.
+`EDGEZ_ACCESS_UI_CERT` and `EDGEZ_ACCESS_UI_KEY` are required for that default
+non-loopback listener. An explicit loopback-only address may use HTTP.
+Runtime TLS failures
 disable remote access. Keep the local listener separate from the tunneled API;
 the cloud has no route to the local policy or audit-management API.
 
