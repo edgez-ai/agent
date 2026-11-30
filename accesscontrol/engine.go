@@ -30,9 +30,11 @@ type Audit struct {
 	Target    string    `json:"target"`
 	Decision  string    `json:"decision"`
 	Status    int       `json:"status,omitempty"`
+	Visitor   string    `json:"visitor,omitempty"`
 }
 
 type Engine struct {
+	containerMu   sync.Mutex
 	mu            sync.Mutex
 	dir, audience string
 	adminHash     [32]byte
@@ -243,6 +245,10 @@ func (e *Engine) authenticateLocked(r *http.Request) (edgeaccess.Claims, error) 
 
 func (e *Engine) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/edgez/http/_bindings" {
+			e.bindingCloud(w, r)
+			return
+		}
 		if r.URL.Path == "/ping" && r.Method == "GET" {
 			next.ServeHTTP(w, r)
 			return
@@ -294,7 +300,7 @@ func (e *Engine) Wrap(next http.Handler) http.Handler {
 		if authErr != nil {
 			c.Actor = "unverified"
 		}
-		a := Audit{RequestID: c.Nonce, Actor: c.Actor, Action: permission, Target: target, Decision: decision}
+		a := Audit{RequestID: c.Nonce, Actor: c.Actor, Visitor: c.Visitor, Action: permission, Target: target, Decision: decision}
 		if !allowed {
 			a.Status = status
 		}
@@ -459,6 +465,8 @@ func (e *Engine) AdminHandler() http.Handler {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(e.Policy())
+		case r.URL.Path == "/api/bindings":
+			e.bindingAdmin(w, r)
 		case r.URL.Path == "/api/audit" && r.Method == "GET":
 			if err := e.record(Audit{Actor: "local-admin", Action: "audit.export", Target: "audit", Decision: "allow"}); err != nil {
 				http.Error(w, "audit unavailable", 503)

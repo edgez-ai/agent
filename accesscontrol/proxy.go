@@ -17,6 +17,12 @@ import (
 )
 
 func (e *Engine) endpointAllowedLocked(ep Endpoint, c edgeaccess.Claims, r *http.Request, targetPath string, status *int) bool {
+	if c.Domain != "" && ep.Binding == nil {
+		return false
+	}
+	if ep.Binding != nil && (c.BasePath != ep.Binding.BasePath || c.Domain != ep.Binding.Domain || c.Public != ep.Binding.Public || c.Visitor == "") {
+		return false
+	}
 	if !ep.Enabled || ep.RequireHTTPS && !c.HTTPS || !slices.Contains(ep.Methods, r.Method) {
 		return false
 	}
@@ -77,7 +83,16 @@ func (e *Engine) endpointAllowedLocked(ep Endpoint, c edgeaccess.Claims, r *http
 }
 
 func (e *Engine) proxyHTTP(w http.ResponseWriter, r *http.Request, ep Endpoint, targetPath string) {
-	target, _ := url.Parse(ep.Upstream) // validated before persistence
+	origin := ep.Upstream
+	if ep.Container != nil {
+		var err error
+		origin, err = e.containerOrigin(r.Context(), *ep.Container)
+		if err != nil {
+			http.Error(w, "approved container unavailable", 503)
+			return
+		}
+	}
+	target, _ := url.Parse(origin) // validated before persistence
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
@@ -87,7 +102,7 @@ func (e *Engine) proxyHTTP(w http.ResponseWriter, r *http.Request, ep Endpoint, 
 			// Neither the edge credential nor the cloud browser session reaches an app.
 			for name := range pr.Out.Header {
 				lower := strings.ToLower(name)
-				if lower == "authorization" || lower == "cookie" || lower == "forwarded" || lower == "x-api-key" || strings.HasPrefix(lower, "x-forwarded-") || strings.HasPrefix(lower, "x-portainer") || strings.HasPrefix(lower, "x-edgez-") {
+				if lower == "authorization" || (lower == "cookie" && ep.Binding == nil) || lower == "forwarded" || lower == "x-api-key" || strings.HasPrefix(lower, "x-forwarded-") || strings.HasPrefix(lower, "x-portainer") || strings.HasPrefix(lower, "x-edgez-") {
 					pr.Out.Header.Del(name)
 				}
 			}
@@ -100,7 +115,9 @@ func (e *Engine) proxyHTTP(w http.ResponseWriter, r *http.Request, ep Endpoint, 
 			DisableKeepAlives:     true,
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			resp.Header.Del("Set-Cookie")
+			if ep.Binding == nil {
+				resp.Header.Del("Set-Cookie")
+			}
 			if location := resp.Header.Get("Location"); location != "" {
 				redirect, err := url.Parse(location)
 				if err != nil {

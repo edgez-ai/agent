@@ -17,6 +17,10 @@ import (
 const Header = "X-Edgez-Access"
 
 type Claims struct {
+	BasePath string   `json:"basePath,omitempty"`
+	Domain   string   `json:"domain,omitempty"`
+	Public   bool     `json:"public,omitempty"`
+	Visitor  string   `json:"visitor,omitempty"`
 	Actor    string   `json:"actor"`
 	Teams    []string `json:"teams,omitempty"`
 	Audience string   `json:"aud"`
