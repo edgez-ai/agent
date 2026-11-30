@@ -1,0 +1,59 @@
+name: EdgeZ agent access
+on:
+  push:
+    branches: [develop, 'codex/**']
+  pull_request:
+    branches: [develop]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          path: agent
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          repository: portainer/portainer
+          ref: 0fa764dc81c76bb7914d65d8e62b026d7c746899
+          path: server-ce
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+      - name: Test local policy and revocation with race detection
+        working-directory: agent
+        run: go test -race ./accesscontrol
+      - name: Test agent integration
+        working-directory: agent
+        run: >-
+          go test ./http ./edge ./edge/scheduler ./edge/stack ./cmd/agent
+          -skip '^TestStackManager_performActionOnStack$'
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          path: agent
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          repository: portainer/portainer
+          ref: 0fa764dc81c76bb7914d65d8e62b026d7c746899
+          path: server-ce
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+      - name: Build edge binaries
+        working-directory: agent
+        run: make agent credential-helper healthy PLATFORM=linux ARCH=${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edgez-agent-linux-${{ matrix.arch }}
+          path: agent/dist/

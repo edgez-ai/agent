@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/portainer/agent"
+	"github.com/portainer/agent/accesscontrol"
 	"github.com/portainer/agent/deployer"
 	"github.com/portainer/agent/docker"
 	"github.com/portainer/agent/edge/aws"
@@ -132,6 +133,9 @@ func (manager *StackManager) processStack(stackID int, stackStatus client.StackS
 		}
 	}
 
+	if err := accesscontrol.BackgroundAllowed("deploy", fmt.Sprintf("stack:%d", stackID)); err != nil {
+		return err
+	}
 	stackPayload, err := manager.portainerClient.GetEdgeStackConfig(stackID, &stackStatus.Version)
 	if err != nil {
 		return err
@@ -281,6 +285,22 @@ func (manager *StackManager) performActionOnStack() {
 
 	switch stack.Action {
 	case actionDeploy, actionUpdate:
+		leaseCtx, finish, err := accesscontrol.BackgroundOperation("deploy", stackName)
+		if err != nil {
+			manager.mu.Lock()
+			stack.Status = StatusError
+			manager.mu.Unlock()
+			_ = manager.portainerClient.SetEdgeStackStatus(stack.ID, stack.Version, portainer.EdgeStackStatusError, stack.RollbackTo, err.Error())
+			return
+		}
+		ctx = leaseCtx
+		defer func() {
+			if stack.Status == StatusError {
+				finish(errors.New("stack action failed"))
+			} else {
+				finish(ctx.Err())
+			}
+		}()
 		// validate the stack file and fail-fast if the stack format is invalid
 		// each deployer has its own Validate function
 		if err := manager.validateStackFile(ctx, stack, stackName, stackFileLocation); err != nil {
@@ -318,6 +338,22 @@ func (manager *StackManager) performActionOnStack() {
 
 		resetForceRecreateStatus(stack)
 	case actionDelete:
+		leaseCtx, finish, err := accesscontrol.BackgroundOperation("operate", stackName)
+		if err != nil {
+			manager.mu.Lock()
+			stack.Status = StatusError
+			manager.mu.Unlock()
+			_ = manager.portainerClient.SetEdgeStackStatus(stack.ID, stack.Version, portainer.EdgeStackStatusError, stack.RollbackTo, err.Error())
+			return
+		}
+		ctx = leaseCtx
+		defer func() {
+			if stack.Status == StatusError {
+				finish(errors.New("stack action failed"))
+			} else {
+				finish(ctx.Err())
+			}
+		}()
 		stackFileLocation = fmt.Sprintf("%s/%s", SuccessStackFileFolder(stack.FileFolder), stack.FileName)
 		manager.deleteStack(ctx, stack, stackName, stackFileLocation)
 	}

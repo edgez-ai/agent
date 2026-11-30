@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/portainer/agent"
+	"github.com/portainer/agent/accesscontrol"
 	"github.com/portainer/agent/crypto"
 	"github.com/portainer/agent/docker"
 	"github.com/portainer/agent/edge"
@@ -233,6 +234,16 @@ func main() {
 		}()
 	}
 	// !Clean the updater
+
+	// Local access policy must be active before polling or API requests start.
+	if goos.Getenv("EDGEZ_LOCAL_ACCESS") == "enabled" {
+		if !options.EdgeMode || options.EdgeAsyncMode || containerPlatform != agent.PlatformDocker || runtimeConfiguration.DockerConfig.EngineType == agent.EngineTypeSwarm {
+			log.Fatal().Msg("local access currently requires a standard Docker standalone Edge Agent")
+		}
+		if _, err := accesscontrol.Start(options.DataPath, options.EdgeID); err != nil {
+			log.Fatal().Err(err).Msg("unable to start local access control")
+		}
+	}
 
 	// Security
 	signatureService := crypto.NewECDSAService(options.SharedSecret)

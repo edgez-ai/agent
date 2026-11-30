@@ -1,0 +1,26 @@
+services:
+  agent:
+    image: ${EDGEZ_AGENT_IMAGE:?Set the built EdgeZ agent image}
+    container_name: edgez-agent
+    restart: unless-stopped
+    environment:
+      EDGE: "1"
+      EDGE_ID: ${EDGE_ID:?Set the enrollment Edge ID}
+      EDGE_KEY: ${EDGE_KEY:?Set the enrollment Edge key}
+      EDGE_INSECURE_POLL: "0"
+      EDGEZ_LOCAL_ACCESS: enabled
+      EDGEZ_ACCESS_ADMIN_TOKEN_FILE: /run/local-access/admin-token
+      EDGEZ_ACCESS_UI_ADDR: 0.0.0.0:9081
+      EDGEZ_ACCESS_UI_CERT: /run/local-access/ui.crt
+      EDGEZ_ACCESS_UI_KEY: /run/local-access/ui.key
+    ports:
+      - "127.0.0.1:9081:9081"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/docker/volumes:/var/lib/docker/volumes
+      - agent_data:/data
+      - ${EDGEZ_ACCESS_SECRET_DIR:?Set absolute path to local secrets}:/run/local-access:ro
+volumes:
+  agent_data:
+    external: true
+    name: ${EDGEZ_AGENT_DATA_VOLUME:-edgez_agent_data}
