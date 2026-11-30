@@ -14,7 +14,7 @@ services:
       EDGEZ_ACCESS_UI_CERT: /run/local-access/ui.crt
       EDGEZ_ACCESS_UI_KEY: /run/local-access/ui.key
     ports:
-      - "127.0.0.1:9081:9081"
+      - "${EDGEZ_ACCESS_BIND_ADDRESS:-0.0.0.0}:9081:9081"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /var/lib/docker/volumes:/var/lib/docker/volumes
