@@ -69,7 +69,7 @@ function render() {
 async function load() { policy = await (await api('/api/policy')).json(); render(); }
 function run(action) { return async (event) => { if (event) event.preventDefault(); try { await action(); } catch (error) { message(error.message); } }; }
 $('login-form').onsubmit = run(async () => { token = $('token').value; await api('/api/session', {method: 'POST'}); await load(); $('token').value = ''; $('login').hidden = true; $('settings').hidden = false; message('Local settings unlocked.'); });
-$('lock').onclick = () => { token = ''; policy = null; $('settings').hidden = true; $('login').hidden = false; $('audit-content').textContent = ''; $('public-key').value = ''; $('grants').replaceChildren(); $('endpoints').replaceChildren(); $('background').replaceChildren(); $('binding-requests').replaceChildren(); $('status').textContent = 'Locked'; message('Settings locked.'); };
+$('lock').onclick = () => { token = ''; policy = null; $('settings').hidden = true; $('login').hidden = false; $('audit-content').textContent = ''; $('audit-rows').replaceChildren(); auditText = ''; $('public-key').value = ''; $('grants').replaceChildren(); $('endpoints').replaceChildren(); $('background').replaceChildren(); $('binding-requests').replaceChildren(); $('status').textContent = 'Locked'; message('Settings locked.'); };
 $('remote').onchange = () => policy.remoteEnabled = $('remote').checked;
 $('public-key').oninput = () => policy.cloudPublicKey = $('public-key').value.trim();
 $('add-grant').onclick = () => { policy.grants.push({principal: '', permissions: []}); renderGrants(); };
@@ -77,7 +77,16 @@ $('add-endpoint').onclick = () => { policy.endpoints.push({id: '', enabled: fals
 $('reload').onclick = run(async () => { await load(); message('Saved policy reloaded.'); });
 $('save').onclick = run(async () => { const response = await api('/api/policy', {method: 'PUT', body: JSON.stringify(policy)}); policy = await response.json(); render(); message('Policy saved. Existing remote sessions were disconnected.'); });
 let auditText = '';
-$('refresh-audit').onclick = run(async () => { auditText = await (await api('/api/audit')).text(); $('audit-content').textContent = auditText.split('\n').filter(Boolean).slice(-200).join('\n'); message('Showing the latest 200 audit records.'); });
+$('refresh-audit').onclick = run(async () => { auditText = await (await api('/api/audit')).text(); const lines = auditText.split('\n').filter(Boolean).slice(-200); $('audit-content').textContent = lines.join('\n'); $('audit-rows').replaceChildren();
+  for (const line of lines.slice().reverse()) {
+    let entry; try { entry = JSON.parse(line); } catch { continue; }
+    const row = document.createElement('tr');
+    const geo = entry.geo || {};
+    for (const value of [entry.time, entry.visitor || entry.actor, entry.clientIp || '—', [geo.city, geo.countryCode].filter(Boolean).join(', ') || 'Unknown', geo.source || '—', [entry.decision, entry.status].filter(Boolean).join(' · '), entry.target]) {
+      const cell = document.createElement('td'); cell.textContent = value || '—'; row.append(cell);
+    }
+    $('audit-rows').append(row);
+  } message('Showing the latest 200 audit records.'); });
 $('download-audit').onclick = run(async () => { const text = await (await api('/api/audit')).text(); const url = URL.createObjectURL(new Blob([text], {type:'application/x-ndjson'})); const link = document.createElement('a'); link.href = url; link.download = 'edge-audit.jsonl'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); });
 document.querySelectorAll('[data-tab]').forEach(button => button.onclick = () => { document.querySelectorAll('[data-tab]').forEach(item => item.classList.toggle('selected', item === button)); for (const name of ['access', 'http', 'bindings', 'audit']) $(name).hidden = name !== button.dataset.tab; });
 

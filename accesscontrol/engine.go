@@ -23,14 +23,16 @@ import (
 )
 
 type Audit struct {
-	Time      time.Time `json:"time"`
-	RequestID string    `json:"requestId"`
-	Actor     string    `json:"actor"`
-	Action    string    `json:"action"`
-	Target    string    `json:"target"`
-	Decision  string    `json:"decision"`
-	Status    int       `json:"status,omitempty"`
-	Visitor   string    `json:"visitor,omitempty"`
+	ClientIP  string               `json:"clientIp,omitempty"`
+	Geo       *edgeaccess.Location `json:"geo,omitempty"`
+	Time      time.Time            `json:"time"`
+	RequestID string               `json:"requestId"`
+	Actor     string               `json:"actor"`
+	Action    string               `json:"action"`
+	Target    string               `json:"target"`
+	Decision  string               `json:"decision"`
+	Status    int                  `json:"status,omitempty"`
+	Visitor   string               `json:"visitor,omitempty"`
 }
 
 type Engine struct {
@@ -299,8 +301,10 @@ func (e *Engine) Wrap(next http.Handler) http.Handler {
 		}
 		if authErr != nil {
 			c.Actor = "unverified"
+			c.ClientIP = ""
+			c.Geo = nil
 		}
-		a := Audit{RequestID: c.Nonce, Actor: c.Actor, Visitor: c.Visitor, Action: permission, Target: target, Decision: decision}
+		a := Audit{ClientIP: c.ClientIP, Geo: c.Geo, RequestID: c.Nonce, Actor: c.Actor, Visitor: c.Visitor, Action: permission, Target: target, Decision: decision}
 		if !allowed {
 			a.Status = status
 		}

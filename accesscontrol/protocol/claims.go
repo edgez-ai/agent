@@ -12,24 +12,49 @@ import (
 	"errors"
 	"net/http"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const Header = "X-Edgez-Access"
 
+// Location is approximate IP-derived metadata, never device GPS coordinates.
+type Location struct {
+	CountryCode string `json:"countryCode"`
+	City        string `json:"city,omitempty"`
+	Source      string `json:"source"`
+}
+
+func (g *Location) Valid() bool {
+	if g == nil {
+		return true
+	}
+	if len(g.CountryCode) != 2 || g.CountryCode[0] < 'A' || g.CountryCode[0] > 'Z' || g.CountryCode[1] < 'A' || g.CountryCode[1] > 'Z' || g.Source != "ingress-geolite2" || len(g.City) > 128 || !utf8.ValidString(g.City) {
+		return false
+	}
+	for _, ch := range g.City {
+		if unicode.IsControl(ch) || unicode.Is(unicode.Cf, ch) {
+			return false
+		}
+	}
+	return true
+}
+
 type Claims struct {
-	BasePath string   `json:"basePath,omitempty"`
-	Domain   string   `json:"domain,omitempty"`
-	Public   bool     `json:"public,omitempty"`
-	Visitor  string   `json:"visitor,omitempty"`
-	Actor    string   `json:"actor"`
-	Teams    []string `json:"teams,omitempty"`
-	Audience string   `json:"aud"`
-	Method   string   `json:"method"`
-	URI      string   `json:"uri"`
-	ClientIP string   `json:"ip,omitempty"`
-	HTTPS    bool     `json:"https"`
-	Expires  int64    `json:"exp"`
-	Nonce    string   `json:"nonce"`
+	Geo      *Location `json:"geo,omitempty"`
+	BasePath string    `json:"basePath,omitempty"`
+	Domain   string    `json:"domain,omitempty"`
+	Public   bool      `json:"public,omitempty"`
+	Visitor  string    `json:"visitor,omitempty"`
+	Actor    string    `json:"actor"`
+	Teams    []string  `json:"teams,omitempty"`
+	Audience string    `json:"aud"`
+	Method   string    `json:"method"`
+	URI      string    `json:"uri"`
+	ClientIP string    `json:"ip,omitempty"`
+	HTTPS    bool      `json:"https"`
+	Expires  int64     `json:"exp"`
+	Nonce    string    `json:"nonce"`
 }
 
 type Signer interface {
@@ -97,7 +122,7 @@ func Verify(token string, pub *ecdsa.PublicKey, audience string, r *http.Request
 	if err = json.Unmarshal(b, &c); err != nil {
 		return c, err
 	}
-	if c.Actor == "" || c.Nonce == "" || audience == "" || c.Audience != audience || c.Method != r.Method || c.URI != r.URL.RequestURI() || c.Expires <= now.Unix() || c.Expires > now.Add(time.Minute+5*time.Second).Unix() {
+	if !c.Geo.Valid() || c.Actor == "" || c.Nonce == "" || audience == "" || c.Audience != audience || c.Method != r.Method || c.URI != r.URL.RequestURI() || c.Expires <= now.Unix() || c.Expires > now.Add(time.Minute+5*time.Second).Unix() {
 		return Claims{}, errors.New("expired or mismatched access envelope")
 	}
 	return c, nil
