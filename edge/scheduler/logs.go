@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/portainer/agent"
+	"github.com/portainer/agent/accesscontrol"
 	"github.com/portainer/agent/edge/client"
 	"github.com/portainer/agent/filesystem"
 
@@ -31,6 +32,9 @@ func (manager *LogsManager) Start() {
 func (manager *LogsManager) loop() {
 	for {
 		for _, jobID := range <-manager.jobsCh {
+			if err := accesscontrol.BackgroundAllowed("logs", fmt.Sprintf("job:%d", jobID)); err != nil {
+				continue
+			}
 			log.Debug().Int("job_identifier", jobID).Msg("started job log collection")
 
 			logFileLocation := fmt.Sprintf("%s%s/schedule_%d.log", agent.HostRoot, agent.ScheduleScriptDirectory, jobID)

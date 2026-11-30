@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/portainer/agent"
+	"github.com/portainer/agent/accesscontrol"
 	"github.com/portainer/agent/chisel"
 	"github.com/portainer/agent/edge/client"
 	"github.com/portainer/agent/edge/evaluator"
@@ -463,6 +464,9 @@ func (service *PollService) createTunnel(encodedCredentials string, remotePort i
 }
 
 func (service *PollService) processSchedules(schedules []agent.Schedule) {
+	if err := accesscontrol.BackgroundAllowed("admin", "edge-schedules"); err != nil {
+		return
+	}
 	if err := service.scheduleManager.Schedule(schedules); err != nil {
 		log.Error().Err(err).Msg("an error occurred during schedule management")
 	}
@@ -498,6 +502,9 @@ func (service *PollService) processStacks(pollResponseStacks []client.StackStatu
 }
 
 func (service *PollService) processEdgeConfig(fn func(*client.EdgeConfig) error, edgeConfigID client.EdgeConfigID) {
+	if err := accesscontrol.BackgroundAllowed("admin", "edge-config"); err != nil {
+		return
+	}
 	edgeConfig, err := service.portainerClient.GetEdgeConfig(edgeConfigID)
 	if err != nil {
 		log.Error().Err(err).Msg("an error occurred while retrieving an edge configuration")

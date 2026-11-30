@@ -7,3 +7,5 @@ dist
 go.work.sum
 coverage.out
 __debug_bin*
+# Local access secrets must never enter the repository.
+secrets/

@@ -1,0 +1,76 @@
+'use strict';
+let token = '', policy = null;
+const $ = (id) => document.getElementById(id);
+const permissions = ['inspect', 'logs', 'deploy', 'operate', 'console', 'files', 'admin'];
+const message = (text) => { $('message').textContent = text; };
+async function api(path, options = {}) {
+  const response = await fetch(path, { ...options, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } });
+  if (!response.ok) throw new Error(await response.text());
+  return response;
+}
+function checks(parent, values, changed) {
+  for (const name of permissions) {
+    const label = document.createElement('label'), input = document.createElement('input');
+    input.type = 'checkbox'; input.checked = values.includes(name);
+    input.onchange = () => changed(name, input.checked); label.append(input, document.createTextNode(name)); parent.append(label);
+  }
+}
+function toggleValue(array, value, enabled) { const index = array.indexOf(value); if (enabled && index < 0) array.push(value); else if (!enabled && index >= 0) array.splice(index, 1); }
+function field(parent, title, value, changed, type = 'text') {
+  const label = document.createElement('label'), input = document.createElement('input');
+  label.textContent = title; input.type = type;
+  if (type === 'checkbox') { input.checked = value; label.className = 'check'; } else input.value = value;
+  input.oninput = () => changed(type === 'checkbox' ? input.checked : type === 'number' ? Number(input.value) : input.value);
+  label.append(input); parent.append(label); return input;
+}
+const list = (value) => value.split(',').map(v => v.trim()).filter(Boolean);
+function removeButton(parent, action) { const button = document.createElement('button'); button.className = 'danger'; button.textContent = 'Remove'; button.onclick = action; parent.append(button); }
+function renderGrants() {
+  $('grants').replaceChildren();
+  policy.grants.forEach((grant, index) => {
+    const card = document.createElement('div'); card.className = 'card';
+    field(card, 'Principal (user:12 or team:3)', grant.principal, value => grant.principal = value);
+    const container = document.createElement('div'); container.className = 'permissions'; checks(container, grant.permissions, (name, enabled) => toggleValue(grant.permissions, name, enabled)); card.append(container);
+    removeButton(card, () => { policy.grants.splice(index, 1); renderGrants(); }); $('grants').append(card);
+  });
+}
+function renderEndpoints() {
+  $('endpoints').replaceChildren();
+  policy.endpoints.forEach((endpoint, index) => {
+    const card = document.createElement('div'); card.className = 'card';
+    const title = document.createElement('h2'); title.textContent = endpoint.id || 'New endpoint'; card.append(title);
+    field(card, 'Enabled', endpoint.enabled, value => endpoint.enabled = value, 'checkbox');
+    field(card, 'Endpoint ID', endpoint.id, value => endpoint.id = value);
+    field(card, 'Upstream origin (for example http://warehouse:8080)', endpoint.upstream, value => endpoint.upstream = value);
+    field(card, 'Principals (comma separated user:12, team:3; * allows any cloud-authenticated user)', endpoint.principals.join(', '), value => endpoint.principals = list(value));
+    field(card, 'HTTP methods', endpoint.methods.join(', '), value => endpoint.methods = list(value).map(v => v.toUpperCase()));
+    field(card, 'Allowed path prefixes (comma separated)', endpoint.allowPaths.join(', '), value => endpoint.allowPaths = list(value));
+    field(card, 'Denied path prefixes (comma separated)', endpoint.denyPaths.join(', '), value => endpoint.denyPaths = list(value));
+    field(card, 'Allowed source CIDRs (empty allows any source)', endpoint.cidrs.join(', '), value => endpoint.cidrs = list(value));
+    field(card, 'Require HTTPS at cloud entry', endpoint.requireHTTPS, value => endpoint.requireHTTPS = value, 'checkbox');
+    const row = document.createElement('div'); row.className = 'row';
+    for (const [key, label] of [['ratePerMinute', 'Requests per minute (shared endpoint limit)'], ['maxBodyBytes', 'Maximum body bytes'], ['timeoutSeconds', 'Request timeout seconds']]) field(row, label, endpoint[key], value => endpoint[key] = value, 'number');
+    card.append(row); removeButton(card, () => { policy.endpoints.splice(index, 1); renderEndpoints(); }); $('endpoints').append(card);
+  });
+}
+function render() {
+  policy.grants ||= []; policy.endpoints ||= []; policy.backgroundPermissions ||= [];
+  $('remote').checked = policy.remoteEnabled; $('public-key').value = policy.cloudPublicKey;
+  $('status').textContent = policy.remoteEnabled ? 'Remote access enabled' : 'Remote access blocked';
+  $('revision').textContent = `Saved revision ${policy.revision}`;
+  renderGrants(); renderEndpoints(); $('background').replaceChildren(); checks($('background'), policy.backgroundPermissions, (name, enabled) => toggleValue(policy.backgroundPermissions, name, enabled));
+}
+async function load() { policy = await (await api('/api/policy')).json(); render(); }
+function run(action) { return async (event) => { if (event) event.preventDefault(); try { await action(); } catch (error) { message(error.message); } }; }
+$('login-form').onsubmit = run(async () => { token = $('token').value; await api('/api/session', {method: 'POST'}); await load(); $('token').value = ''; $('login').hidden = true; $('settings').hidden = false; message('Local settings unlocked.'); });
+$('lock').onclick = () => { token = ''; policy = null; $('settings').hidden = true; $('login').hidden = false; $('audit-content').textContent = ''; $('public-key').value = ''; $('grants').replaceChildren(); $('endpoints').replaceChildren(); $('background').replaceChildren(); $('status').textContent = 'Locked'; message('Settings locked.'); };
+$('remote').onchange = () => policy.remoteEnabled = $('remote').checked;
+$('public-key').oninput = () => policy.cloudPublicKey = $('public-key').value.trim();
+$('add-grant').onclick = () => { policy.grants.push({principal: '', permissions: []}); renderGrants(); };
+$('add-endpoint').onclick = () => { policy.endpoints.push({id: '', enabled: false, upstream: '', principals: [], methods: ['GET', 'HEAD'], allowPaths: ['/'], denyPaths: [], cidrs: [], requireHTTPS: true, ratePerMinute: 120, maxBodyBytes: 1048576, timeoutSeconds: 30}); renderEndpoints(); };
+$('reload').onclick = run(async () => { await load(); message('Saved policy reloaded.'); });
+$('save').onclick = run(async () => { const response = await api('/api/policy', {method: 'PUT', body: JSON.stringify(policy)}); policy = await response.json(); render(); message('Policy saved. Existing remote sessions were disconnected.'); });
+let auditText = '';
+$('refresh-audit').onclick = run(async () => { auditText = await (await api('/api/audit')).text(); $('audit-content').textContent = auditText.split('\n').filter(Boolean).slice(-200).join('\n'); message('Showing the latest 200 audit records.'); });
+$('download-audit').onclick = run(async () => { const text = await (await api('/api/audit')).text(); const url = URL.createObjectURL(new Blob([text], {type:'application/x-ndjson'})); const link = document.createElement('a'); link.href = url; link.download = 'edge-audit.jsonl'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); });
+document.querySelectorAll('[data-tab]').forEach(button => button.onclick = () => { document.querySelectorAll('[data-tab]').forEach(item => item.classList.toggle('selected', item === button)); for (const name of ['access', 'http', 'audit']) $(name).hidden = name !== button.dataset.tab; });

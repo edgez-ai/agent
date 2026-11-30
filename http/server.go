@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/portainer/agent"
+	"github.com/portainer/agent/accesscontrol"
 	"github.com/portainer/agent/edge"
 	"github.com/portainer/agent/exec"
 	"github.com/portainer/agent/http/handler"
@@ -81,7 +82,7 @@ func (server *APIServer) Start(edgeMode bool) error {
 		PullLimitCheckDisabled: server.agentOptions.PullLimitCheckDisabled,
 	}
 
-	httpHandler := handler.NewHandler(config)
+	httpHandler := accesscontrol.Wrap(handler.NewHandler(config))
 	httpServer := &http.Server{
 		Addr:         server.addr + ":" + server.port,
 		Handler:      httpHandler,
