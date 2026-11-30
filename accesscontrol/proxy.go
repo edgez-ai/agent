@@ -132,7 +132,8 @@ func (e *Engine) proxyHTTP(w http.ResponseWriter, r *http.Request, ep Endpoint, 
 				base := *target
 				base.Path = targetPath
 				resolved := base.ResolveReference(redirect)
-				if resolved.Scheme != target.Scheme || resolved.Host != target.Host || resolved.User != nil || !safePath(resolved.Path) {
+				publicRedirect := ep.Binding != nil && strings.EqualFold(resolved.Host, ep.Binding.Domain) && (resolved.Scheme == "https" || resolved.Scheme == "http")
+				if (!publicRedirect && (resolved.Scheme != target.Scheme || resolved.Host != target.Host)) || resolved.User != nil || !safePath(resolved.Path) {
 					return errors.New("redirect leaves approved endpoint")
 				}
 				resolved.Scheme = ""

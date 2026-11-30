@@ -90,3 +90,38 @@ func TestBindingRequiresLocalApprovalAndMatchesExposure(t *testing.T) {
 	}
 
 }
+
+func TestBindingProxyUsesPublicHostAndNormalizesSameDomainRedirect(t *testing.T) {
+	e, signer := setup(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "nginx.edge.example.com" || r.Header.Get("X-Forwarded-Proto") != "https" || r.Header.Get("X-Forwarded-Prefix") != "/app" {
+			t.Error("approved public origin metadata missing")
+		}
+		if r.Header.Get("Authorization") != "" || r.Header.Get("X-API-Key") != "" || r.Header.Get("Cookie") != "session=application" {
+			t.Error("service and application credentials mixed")
+		}
+		w.Header().Set("Set-Cookie", "session=updated; Path=/; HttpOnly")
+		w.Header().Set("Location", "http://nginx.edge.example.com/login")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer upstream.Close()
+	p := e.Policy()
+	p.Endpoints = []Endpoint{{ID: "app", Enabled: true, Upstream: upstream.URL, Principals: []string{"user:1"}, Methods: []string{"GET"}, AllowPaths: []string{"/"}, RequireHTTPS: true, RatePerMinute: 120, MaxBodyBytes: 1024, TimeoutSeconds: 30, Binding: &BindingIdentity{Domain: "nginx.edge.example.com", Public: true, BasePath: "/app"}}}
+	if err := e.Update(p); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "/edgez/http/app/", nil)
+	token, err := protocol.Sign(protocol.Claims{Actor: "user:1", Audience: "edge-1", Method: "GET", URI: r.URL.RequestURI(), HTTPS: true, Domain: "nginx.edge.example.com", BasePath: "/app", Public: true, Visitor: "public"}, signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Header.Set(protocol.Header, token)
+	r.Header.Set("Cookie", "session=application")
+	r.Header.Set("Authorization", "Bearer service-secret")
+	r.Header.Set("X-API-Key", "service-secret")
+	w := httptest.NewRecorder()
+	e.Wrap(http.NotFoundHandler()).ServeHTTP(w, r)
+	if w.Code != 302 || w.Header().Get("Location") != "/login" || w.Header().Get("Set-Cookie") == "" {
+		t.Fatalf("approved app response: %d %v", w.Code, w.Header())
+	}
+}
