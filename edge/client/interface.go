@@ -79,6 +79,7 @@ type PollStatusResponse struct {
 	Schedules            []agent.Schedule                     `json:"schedules"`
 	CheckinInterval      float64                              `json:"checkin"`
 	Credentials          string                               `json:"credentials"`
+	TunnelRoute          string                               `json:"tunnelRoute,omitempty"`
 	Stacks               []StackStatus                        `json:"stacks"`
 	EdgeConfigurations   map[EdgeConfigID]EdgeConfigStateType `json:"edge_configurations"`
 	PolicyChartSummaries []portainer.PolicyChartSummary       `json:"policy_chart_summaries"`

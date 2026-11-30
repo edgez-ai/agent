@@ -156,6 +156,7 @@ type (
 	// TunnelConfig contains all the required information for the agent to establish
 	// a reverse tunnel to a Portainer instance
 	TunnelConfig struct {
+		Route             string
 		ServerAddr        string
 		ServerFingerprint string
 		RemotePort        string
