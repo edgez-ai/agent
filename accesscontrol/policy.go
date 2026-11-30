@@ -16,6 +16,8 @@ import (
 
 var permissions = []string{"inspect", "logs", "deploy", "operate", "console", "files", "admin"}
 var identifier = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+var dockerProject = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,127}$`)
+var dockerService = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 var dockerVersion = regexp.MustCompile(`^/v[0-9]+\.[0-9]+/`)
 
 type Grant struct {
@@ -23,19 +25,33 @@ type Grant struct {
 	Permissions []string `json:"permissions"`
 }
 
+type BindingIdentity struct {
+	Domain   string `json:"domain"`
+	Public   bool   `json:"public"`
+	BasePath string `json:"basePath"`
+}
+
+type ContainerTarget struct {
+	Project string `json:"project"`
+	Service string `json:"service"`
+	Port    int    `json:"port"`
+}
+
 type Endpoint struct {
-	ID             string   `json:"id"`
-	Enabled        bool     `json:"enabled"`
-	Upstream       string   `json:"upstream"`
-	Principals     []string `json:"principals"`
-	Methods        []string `json:"methods"`
-	AllowPaths     []string `json:"allowPaths"`
-	DenyPaths      []string `json:"denyPaths"`
-	CIDRs          []string `json:"cidrs"`
-	RequireHTTPS   bool     `json:"requireHTTPS"`
-	RatePerMinute  int      `json:"ratePerMinute"`
-	MaxBodyBytes   int64    `json:"maxBodyBytes"`
-	TimeoutSeconds int      `json:"timeoutSeconds"`
+	Container      *ContainerTarget `json:"container,omitempty"`
+	Binding        *BindingIdentity `json:"binding,omitempty"`
+	ID             string           `json:"id"`
+	Enabled        bool             `json:"enabled"`
+	Upstream       string           `json:"upstream"`
+	Principals     []string         `json:"principals"`
+	Methods        []string         `json:"methods"`
+	AllowPaths     []string         `json:"allowPaths"`
+	DenyPaths      []string         `json:"denyPaths"`
+	CIDRs          []string         `json:"cidrs"`
+	RequireHTTPS   bool             `json:"requireHTTPS"`
+	RatePerMinute  int              `json:"ratePerMinute"`
+	MaxBodyBytes   int64            `json:"maxBodyBytes"`
+	TimeoutSeconds int              `json:"timeoutSeconds"`
 }
 
 type Policy struct {
@@ -74,12 +90,16 @@ func (p Policy) Validate() error {
 	}
 	seen := map[string]bool{}
 	for _, ep := range p.Endpoints {
-		if !identifier.MatchString(ep.ID) || seen[ep.ID] {
+		if !identifier.MatchString(ep.ID) || ep.ID == "_bindings" || seen[ep.ID] {
 			return errors.New("endpoint IDs must be unique alphanumeric identifiers")
 		}
 		seen[ep.ID] = true
 		u, err := url.Parse(ep.Upstream)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" && u.Path != "/" {
+		if ep.Container != nil {
+			if ep.Upstream != "" || !dockerProject.MatchString(ep.Container.Project) || !dockerService.MatchString(ep.Container.Service) || ep.Container.Port < 1 || ep.Container.Port > 65535 {
+				return errors.New("invalid container service or port")
+			}
+		} else if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" && u.Path != "/" {
 			return errors.New("upstream must be an HTTP(S) origin without credentials, path, query or fragment")
 		}
 		for _, principal := range ep.Principals {

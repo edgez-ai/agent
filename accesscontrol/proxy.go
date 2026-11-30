@@ -17,6 +17,12 @@ import (
 )
 
 func (e *Engine) endpointAllowedLocked(ep Endpoint, c edgeaccess.Claims, r *http.Request, targetPath string, status *int) bool {
+	if c.Domain != "" && ep.Binding == nil {
+		return false
+	}
+	if ep.Binding != nil && (c.BasePath != ep.Binding.BasePath || c.Domain != ep.Binding.Domain || c.Public != ep.Binding.Public || c.Visitor == "") {
+		return false
+	}
 	if !ep.Enabled || ep.RequireHTTPS && !c.HTTPS || !slices.Contains(ep.Methods, r.Method) {
 		return false
 	}
@@ -76,8 +82,17 @@ func (e *Engine) endpointAllowedLocked(ep Endpoint, c edgeaccess.Claims, r *http
 	return true
 }
 
-func (e *Engine) proxyHTTP(w http.ResponseWriter, r *http.Request, ep Endpoint, targetPath string) {
-	target, _ := url.Parse(ep.Upstream) // validated before persistence
+func (e *Engine) proxyHTTP(w http.ResponseWriter, r *http.Request, ep Endpoint, targetPath string, claims edgeaccess.Claims) {
+	origin := ep.Upstream
+	if ep.Container != nil {
+		var err error
+		origin, err = e.containerOrigin(r.Context(), *ep.Container)
+		if err != nil {
+			http.Error(w, "approved container unavailable", 503)
+			return
+		}
+	}
+	target, _ := url.Parse(origin) // validated before persistence
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
@@ -87,8 +102,20 @@ func (e *Engine) proxyHTTP(w http.ResponseWriter, r *http.Request, ep Endpoint, 
 			// Neither the edge credential nor the cloud browser session reaches an app.
 			for name := range pr.Out.Header {
 				lower := strings.ToLower(name)
-				if lower == "authorization" || lower == "cookie" || lower == "forwarded" || lower == "x-api-key" || strings.HasPrefix(lower, "x-forwarded-") || strings.HasPrefix(lower, "x-portainer") || strings.HasPrefix(lower, "x-edgez-") {
+				if lower == "authorization" || (lower == "cookie" && ep.Binding == nil) || lower == "forwarded" || lower == "x-api-key" || strings.HasPrefix(lower, "x-forwarded-") || strings.HasPrefix(lower, "x-portainer") || strings.HasPrefix(lower, "x-edgez-") || strings.HasPrefix(lower, "geoip-") {
 					pr.Out.Header.Del(name)
+				}
+			}
+			if ep.Binding != nil {
+				pr.Out.Host = ep.Binding.Domain
+				pr.Out.Header.Set("X-Forwarded-Host", ep.Binding.Domain)
+				pr.Out.Header.Set("X-Forwarded-Proto", "https")
+				pr.Out.Header.Set("X-Forwarded-Prefix", ep.Binding.BasePath)
+				pr.Out.Header.Set("X-Edgez-Client-IP", claims.ClientIP)
+				if claims.Geo != nil {
+					pr.Out.Header.Set("X-Edgez-Geo-Country", claims.Geo.CountryCode)
+					pr.Out.Header.Set("X-Edgez-Geo-City", claims.Geo.City)
+					pr.Out.Header.Set("X-Edgez-Geo-Source", claims.Geo.Source)
 				}
 			}
 		},
@@ -100,7 +127,9 @@ func (e *Engine) proxyHTTP(w http.ResponseWriter, r *http.Request, ep Endpoint, 
 			DisableKeepAlives:     true,
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			resp.Header.Del("Set-Cookie")
+			if ep.Binding == nil {
+				resp.Header.Del("Set-Cookie")
+			}
 			if location := resp.Header.Get("Location"); location != "" {
 				redirect, err := url.Parse(location)
 				if err != nil {
@@ -109,7 +138,8 @@ func (e *Engine) proxyHTTP(w http.ResponseWriter, r *http.Request, ep Endpoint, 
 				base := *target
 				base.Path = targetPath
 				resolved := base.ResolveReference(redirect)
-				if resolved.Scheme != target.Scheme || resolved.Host != target.Host || resolved.User != nil || !safePath(resolved.Path) {
+				publicRedirect := ep.Binding != nil && strings.EqualFold(resolved.Host, ep.Binding.Domain) && (resolved.Scheme == "https" || resolved.Scheme == "http")
+				if (!publicRedirect && (resolved.Scheme != target.Scheme || resolved.Host != target.Host)) || resolved.User != nil || !safePath(resolved.Path) {
 					return errors.New("redirect leaves approved endpoint")
 				}
 				resolved.Scheme = ""
