@@ -66,6 +66,20 @@ func TestBindingRequiresLocalApprovalAndMatchesExposure(t *testing.T) {
 	if !e.endpointAllowedLocked(pending.Endpoint, c, httptest.NewRequest("GET", "/", nil), "/", &status) {
 		t.Fatal("approved domain denied")
 	}
+	p := e.Policy()
+	p.Endpoints[0].DenyPaths = []string{"/private"}
+	if err := e.Update(p); err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	restricted := e.bindingStatusLocked(pending)
+	e.mu.Unlock()
+	if restricted.Status != "approved" {
+		t.Fatal("local security rule changes must retain domain approval")
+	}
+	if e.endpointAllowedLocked(e.Policy().Endpoints[0], c, httptest.NewRequest("GET", "/private", nil), "/private", &status) {
+		t.Fatal("local path rule ignored")
+	}
 	revoke, _ := json.Marshal(map[string]any{"id": pending.ID, "approve": true, "revision": e.Policy().Revision})
 	request := httptest.NewRequest("DELETE", "/api/bindings", bytes.NewReader(revoke))
 	request.Header.Set("Authorization", "Bearer "+strings.Repeat("s", 48))

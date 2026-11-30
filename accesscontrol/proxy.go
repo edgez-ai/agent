@@ -106,6 +106,12 @@ func (e *Engine) proxyHTTP(w http.ResponseWriter, r *http.Request, ep Endpoint, 
 					pr.Out.Header.Del(name)
 				}
 			}
+			if ep.Binding != nil {
+				pr.Out.Host = ep.Binding.Domain
+				pr.Out.Header.Set("X-Forwarded-Host", ep.Binding.Domain)
+				pr.Out.Header.Set("X-Forwarded-Proto", "https")
+				pr.Out.Header.Set("X-Forwarded-Prefix", ep.Binding.BasePath)
+			}
 		},
 		Transport: &http.Transport{
 			Proxy:                 nil, // never inherit an environment proxy for a locally approved target

@@ -84,7 +84,9 @@ func (e *Engine) saveBindingsLocked(bindings []Binding) error {
 func (e *Engine) bindingStatusLocked(b Binding) Binding {
 	b.Status = "pending"
 	for _, ep := range e.policy.Endpoints {
-		if ep.ID == b.ID && reflect.DeepEqual(ep, b.Endpoint) {
+		// The approved target/exposure is immutable, but the local owner can
+		// tighten HTTP methods, paths, networks and limits without cloud consent.
+		if ep.ID == b.ID && ep.Enabled && ep.Upstream == b.Endpoint.Upstream && reflect.DeepEqual(ep.Binding, b.Endpoint.Binding) && reflect.DeepEqual(ep.Container, b.Endpoint.Container) && reflect.DeepEqual(ep.Principals, b.Endpoint.Principals) {
 			b.Status = "approved"
 			break
 		}
