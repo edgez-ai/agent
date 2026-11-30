@@ -351,7 +351,7 @@ func (e *Engine) Wrap(next http.Handler) http.Handler {
 			return
 		}
 		if endpoint != nil {
-			e.proxyHTTP(rw, r, *endpoint, proxyPath)
+			e.proxyHTTP(rw, r, *endpoint, proxyPath, c)
 		} else {
 			next.ServeHTTP(rw, r)
 		}

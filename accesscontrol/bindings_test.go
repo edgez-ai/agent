@@ -94,6 +94,9 @@ func TestBindingRequiresLocalApprovalAndMatchesExposure(t *testing.T) {
 func TestBindingProxyUsesPublicHostAndNormalizesSameDomainRedirect(t *testing.T) {
 	e, signer := setup(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Edgez-Client-IP") != "198.51.100.4" || r.Header.Get("X-Edgez-Geo-Country") != "SE" || r.Header.Get("X-Edgez-Geo-City") != "Stockholm" || r.Header.Get("X-Edgez-Geo-Source") != "ingress-geolite2" || r.Header.Get("GeoIP-City") != "" {
+			t.Error("unverified application location headers")
+		}
 		if r.Host != "nginx.edge.example.com" || r.Header.Get("X-Forwarded-Proto") != "https" || r.Header.Get("X-Forwarded-Prefix") != "/app" {
 			t.Error("approved public origin metadata missing")
 		}
@@ -111,7 +114,7 @@ func TestBindingProxyUsesPublicHostAndNormalizesSameDomainRedirect(t *testing.T)
 		t.Fatal(err)
 	}
 	r := httptest.NewRequest("GET", "/edgez/http/app/", nil)
-	token, err := protocol.Sign(protocol.Claims{Actor: "user:1", Audience: "edge-1", Method: "GET", URI: r.URL.RequestURI(), HTTPS: true, Domain: "nginx.edge.example.com", BasePath: "/app", Public: true, Visitor: "public"}, signer)
+	token, err := protocol.Sign(protocol.Claims{Actor: "user:1", Audience: "edge-1", Method: "GET", URI: r.URL.RequestURI(), HTTPS: true, Domain: "nginx.edge.example.com", BasePath: "/app", Public: true, Visitor: "public", ClientIP: "198.51.100.4", Geo: &protocol.Location{CountryCode: "SE", City: "Stockholm", Source: "ingress-geolite2"}}, signer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,6 +122,8 @@ func TestBindingProxyUsesPublicHostAndNormalizesSameDomainRedirect(t *testing.T)
 	r.Header.Set("Cookie", "session=application")
 	r.Header.Set("Authorization", "Bearer service-secret")
 	r.Header.Set("X-API-Key", "service-secret")
+	r.Header.Set("X-Edgez-Geo-City", "Forged")
+	r.Header.Set("GeoIP-City", "Forged")
 	w := httptest.NewRecorder()
 	e.Wrap(http.NotFoundHandler()).ServeHTTP(w, r)
 	if w.Code != 302 || w.Header().Get("Location") != "/login" || w.Header().Get("Set-Cookie") == "" {
