@@ -362,7 +362,9 @@ func TestLocalAPIAuthentication(t *testing.T) {
 	e, _ := setup(t)
 	for _, path := range []string{"/api/policy", "/api/audit"} {
 		w := httptest.NewRecorder()
-		e.AdminHandler().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		r := httptest.NewRequest("GET", path, nil)
+		r.RemoteAddr = "192.168.12.236:12345"
+		e.AdminHandler().ServeHTTP(w, r)
 		if w.Code != 401 {
 			t.Fatal("local API open")
 		}
@@ -370,6 +372,7 @@ func TestLocalAPIAuthentication(t *testing.T) {
 	r := httptest.NewRequest("GET", "/api/policy", nil)
 	r.Header.Set("Authorization", "Bearer "+strings.Repeat("s", 48))
 	w := httptest.NewRecorder()
+	r.RemoteAddr = "192.168.12.236:12345"
 	e.AdminHandler().ServeHTTP(w, r)
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())

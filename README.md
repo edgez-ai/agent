@@ -249,3 +249,15 @@ we can leverage the internal Docker DNS to automatically join existing agents or
 
 
 For more information about deployment scenarios, see: https://docs.portainer.io/start/install/agent
+
+### Local EdgeZ management listener
+
+The management UI and API on port 9081 accept only RFC1918 IPv4, IPv6 ULA,
+IPv4-mapped private IPv6, and loopback TCP peers. Public, link-local and invalid
+peer addresses are denied before authentication, including pairing and project
+integration APIs. Forwarded/X-Forwarded-For headers never grant LAN access.
+LAN access still requires the existing administrator or paired project credential.
+The signed cloud tunnel and approved application HTTPS routes are separate and
+retain their existing authorization. Do not publish this management listener
+through an Internet-facing reverse proxy or NAT that masks remote clients as
+local peers; enforce LAN-only network/firewall access as defense in depth.

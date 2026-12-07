@@ -19,6 +19,7 @@ func integrationCall(e *Engine, method, path, token string, body any) *httptest.
 		r.Header.Set("Authorization", "Bearer "+token)
 	}
 	w := httptest.NewRecorder()
+	r.RemoteAddr = "192.168.12.236:12345"
 	e.AdminHandler().ServeHTTP(w, r)
 	return w
 }

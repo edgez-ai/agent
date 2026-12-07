@@ -40,6 +40,7 @@ func TestBindingRequiresLocalApprovalAndMatchesExposure(t *testing.T) {
 	approval := httptest.NewRequest("PUT", "/api/bindings", bytes.NewReader(decision))
 	approval.Header.Set("Authorization", "Bearer "+strings.Repeat("s", 48))
 	result := httptest.NewRecorder()
+	approval.RemoteAddr = "192.168.12.236:12345"
 	e.AdminHandler().ServeHTTP(result, approval)
 	if result.Code != 204 {
 		t.Fatalf("local approval: %d %s", result.Code, result.Body.String())
@@ -84,6 +85,7 @@ func TestBindingRequiresLocalApprovalAndMatchesExposure(t *testing.T) {
 	request := httptest.NewRequest("DELETE", "/api/bindings", bytes.NewReader(revoke))
 	request.Header.Set("Authorization", "Bearer "+strings.Repeat("s", 48))
 	removed := httptest.NewRecorder()
+	request.RemoteAddr = "192.168.12.236:12345"
 	e.AdminHandler().ServeHTTP(removed, request)
 	if removed.Code != 204 || len(e.Policy().Endpoints) != 0 {
 		t.Fatalf("dismiss did not revoke: %d", removed.Code)
