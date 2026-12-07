@@ -37,6 +37,10 @@ type Audit struct {
 
 type Engine struct {
 	containerMu   sync.Mutex
+	lanMu         sync.Mutex
+	lanServer     *http.Server
+	lanStop       chan struct{}
+	lanClose      sync.Once
 	mu            sync.Mutex
 	dir, audience string
 	adminHash     [32]byte
@@ -50,6 +54,7 @@ type Engine struct {
 	auditError    error
 	limits        map[string]window
 	adminWindow   window
+	pairWindow    window
 }
 
 type window struct {
@@ -116,6 +121,14 @@ func Open(dir, audience, adminToken string) (*Engine, error) {
 }
 
 func (e *Engine) Close() error {
+	e.lanClose.Do(func() {
+		if e.lanStop != nil {
+			close(e.lanStop)
+		}
+		if e.lanServer != nil {
+			_ = e.lanServer.Close()
+		}
+	})
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, cancel := range e.active {
@@ -136,7 +149,8 @@ func (e *Engine) Policy() Policy {
 	return p
 }
 
-func (e *Engine) Update(p Policy) error {
+func (e *Engine) Update(p Policy) error { return e.updateAs(p, "local-admin") }
+func (e *Engine) updateAs(p Policy, actor string) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
@@ -145,7 +159,7 @@ func (e *Engine) Update(p Policy) error {
 	if p.Revision != e.policy.Revision {
 		return errors.New("policy changed; reload before saving")
 	}
-	if err := e.recordLocked(Audit{Actor: "local-admin", Action: "policy.update", Target: "local-policy", Decision: "begin"}); err != nil {
+	if err := e.recordLocked(Audit{Actor: actor, Action: "policy.update", Target: "local-policy", Decision: "begin"}); err != nil {
 		return err
 	}
 	p.Revision++
@@ -179,7 +193,7 @@ func (e *Engine) Update(p Policy) error {
 		conn.Close()
 	}
 	e.limits = map[string]window{}
-	return e.recordLocked(Audit{Actor: "local-admin", Action: "policy.update", Target: "local-policy", Decision: "complete"})
+	return e.recordLocked(Audit{Actor: actor, Action: "policy.update", Target: "local-policy", Decision: "complete"})
 }
 
 func (e *Engine) recordLocked(a Audit) error {
@@ -255,7 +269,7 @@ func (e *Engine) Wrap(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if !safePath(r.URL.Path) || strings.Contains(r.URL.EscapedPath(), "%") {
+		if !canonicalRequestPath(r.URL) {
 			if err := e.record(Audit{Actor: "unverified", Action: "request", Target: "noncanonical-path", Decision: "deny", Status: http.StatusBadRequest}); err != nil {
 				http.Error(w, "audit storage unavailable", http.StatusServiceUnavailable)
 				return
@@ -425,6 +439,14 @@ func (e *Engine) AdminHandler() http.Handler {
 			serveUI(w, r)
 			return
 		}
+		if r.URL.Path == "/api/integrations/redeem" {
+			e.integrationRedeem(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/integration/") {
+			e.integrated(w, r)
+			return
+		}
 		// No cookie authentication or CORS. Cross-origin forms cannot supply a bearer token.
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		hash := sha256.Sum256([]byte(token))
@@ -442,6 +464,10 @@ func (e *Engine) AdminHandler() http.Handler {
 			return
 		}
 		switch {
+		case r.URL.Path == "/api/lan":
+			e.lanAdmin(w, r)
+		case r.URL.Path == "/api/integrations":
+			e.integrationOwner(w, r)
 		case r.URL.Path == "/api/session" && r.Method == "POST":
 			if err := e.record(Audit{Actor: "local-admin", Action: "local.login", Target: "local-ui", Decision: "allow"}); err != nil {
 				http.Error(w, "audit unavailable", 503)

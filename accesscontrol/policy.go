@@ -108,7 +108,7 @@ func (p Policy) Validate() error {
 			}
 		}
 		for _, method := range ep.Methods {
-			if !slices.Contains([]string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}, method) {
+			if !slices.Contains([]string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "QUERY"}, method) {
 				return errors.New("invalid HTTP method")
 			}
 		}

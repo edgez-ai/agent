@@ -69,7 +69,7 @@ function render() {
 async function load() { policy = await (await api('/api/policy')).json(); render(); }
 function run(action) { return async (event) => { if (event) event.preventDefault(); try { await action(); } catch (error) { message(error.message); } }; }
 $('login-form').onsubmit = run(async () => { token = $('token').value; await api('/api/session', {method: 'POST'}); await load(); $('token').value = ''; $('login').hidden = true; $('settings').hidden = false; message('Local settings unlocked.'); });
-$('lock').onclick = () => { token = ''; policy = null; $('settings').hidden = true; $('login').hidden = false; $('audit-content').textContent = ''; $('audit-rows').replaceChildren(); auditText = ''; $('public-key').value = ''; $('grants').replaceChildren(); $('endpoints').replaceChildren(); $('background').replaceChildren(); $('binding-requests').replaceChildren(); $('status').textContent = 'Locked'; message('Settings locked.'); };
+$('lock').onclick = () => { token = ''; policy = null; $('integration-code').textContent=''; $('lan-token').value=''; $('integration-list').replaceChildren(); $('lan-routes').replaceChildren(); $('settings').hidden = true; $('login').hidden = false; $('audit-content').textContent = ''; $('audit-rows').replaceChildren(); auditText = ''; $('public-key').value = ''; $('grants').replaceChildren(); $('endpoints').replaceChildren(); $('background').replaceChildren(); $('binding-requests').replaceChildren(); $('status').textContent = 'Locked'; message('Settings locked.'); };
 $('remote').onchange = () => policy.remoteEnabled = $('remote').checked;
 $('public-key').oninput = () => policy.cloudPublicKey = $('public-key').value.trim();
 $('add-grant').onclick = () => { policy.grants.push({principal: '', permissions: []}); renderGrants(); };
@@ -88,7 +88,7 @@ $('refresh-audit').onclick = run(async () => { auditText = await (await api('/ap
     $('audit-rows').append(row);
   } message('Showing the latest 200 audit records.'); });
 $('download-audit').onclick = run(async () => { const text = await (await api('/api/audit')).text(); const url = URL.createObjectURL(new Blob([text], {type:'application/x-ndjson'})); const link = document.createElement('a'); link.href = url; link.download = 'edge-audit.jsonl'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); });
-document.querySelectorAll('[data-tab]').forEach(button => button.onclick = () => { document.querySelectorAll('[data-tab]').forEach(item => item.classList.toggle('selected', item === button)); for (const name of ['access', 'http', 'bindings', 'audit']) $(name).hidden = name !== button.dataset.tab; });
+document.querySelectorAll('[data-tab]').forEach(button => button.onclick = () => { document.querySelectorAll('[data-tab]').forEach(item => item.classList.toggle('selected', item === button)); for (const name of ['access', 'http', 'bindings', 'audit', 'integrations', 'lan']) $(name).hidden = name !== button.dataset.tab; });
 
 async function loadBindings() {
   const bindings = await (await api('/api/bindings')).json();
@@ -114,3 +114,13 @@ async function loadBindings() {
   }
 }
 $('refresh-bindings').onclick = run(loadBindings);
+
+async function pairings() {
+  const rows=await(await api('/api/integrations')).json();const root=$('integration-list');root.replaceChildren();
+  for(const item of rows){const row=document.createElement('div');row.className='card';const label=document.createElement('p');label.textContent=`${item.name} · ${item.project} · ${item.paired?'Paired':'Pending'} · Expires ${item.expires}`;row.append(label);const revoke=document.createElement('button');revoke.textContent='Revoke ERP pairing';revoke.onclick=run(async()=>{await api('/api/integrations',{method:'DELETE',body:JSON.stringify({id:item.id})});await pairings();message('ERP pairing revoked.');});row.append(revoke);root.append(row);}
+}
+$('integration-refresh').onclick=run(pairings);
+$('integration-issue').onclick=run(async()=>{const r=await(await api('/api/integrations',{method:'POST',body:JSON.stringify({name:$('integration-name').value,project:$('integration-project').value,canApprove:$('integration-approve').checked})})).json();$('integration-code').textContent=`One-time code (expires in five minutes): ${r.code}`;setTimeout(()=>{$('integration-code').textContent='';},300000);await pairings();});
+async function lanRoutes(){const routes=await(await api('/api/lan')).json();const root=$('lan-routes');root.replaceChildren();for(const route of routes){const row=document.createElement('div');row.className='card';const label=document.createElement('p');label.textContent=`${route.domain} · ${route.enabled?'Enabled':'Disabled'} · ${route.ready?'Certificate ready':'Waiting for certificate/approval'}${route.notAfter?' · Expires '+route.notAfter:''}`;row.append(label);const edit=document.createElement('button');edit.textContent='Configure';edit.onclick=()=>{$('lan-domain').value=route.domain;$('lan-binding').value=route.bindingId;$('lan-broker').value=route.brokerUrl;$('lan-enabled').checked=route.enabled;$('lan-token').value='';};row.append(edit);root.append(row);}}
+$('lan-refresh').onclick=run(lanRoutes);
+$('lan-save').onclick=run(async()=>{await api('/api/lan',{method:'POST',body:JSON.stringify({domain:$('lan-domain').value,bindingId:$('lan-binding').value,brokerUrl:$('lan-broker').value,brokerToken:$('lan-token').value,enabled:$('lan-enabled').checked})});$('lan-token').value='';await lanRoutes();message('Device LAN route saved; certificate sync runs independently of project containers.');});

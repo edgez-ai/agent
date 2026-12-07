@@ -102,12 +102,14 @@ func (e *Engine) proxyHTTP(w http.ResponseWriter, r *http.Request, ep Endpoint, 
 			// Neither the edge credential nor the cloud browser session reaches an app.
 			for name := range pr.Out.Header {
 				lower := strings.ToLower(name)
-				if lower == "authorization" || (lower == "cookie" && ep.Binding == nil) || lower == "forwarded" || lower == "x-api-key" || strings.HasPrefix(lower, "x-forwarded-") || strings.HasPrefix(lower, "x-portainer") || strings.HasPrefix(lower, "x-edgez-") || strings.HasPrefix(lower, "geoip-") {
+				localLAN, _ := r.Context().Value(localLANKey{}).(bool)
+				if (lower == "authorization" && !localLAN) || (lower == "cookie" && ep.Binding == nil) || lower == "forwarded" || lower == "x-api-key" || strings.HasPrefix(lower, "x-forwarded-") || strings.HasPrefix(lower, "x-portainer") || strings.HasPrefix(lower, "x-edgez-") || strings.HasPrefix(lower, "geoip-") {
 					pr.Out.Header.Del(name)
 				}
 			}
 			if ep.Binding != nil {
 				pr.Out.Host = ep.Binding.Domain
+				pr.Out.Header.Set("X-Forwarded-For", claims.ClientIP)
 				pr.Out.Header.Set("X-Forwarded-Host", ep.Binding.Domain)
 				pr.Out.Header.Set("X-Forwarded-Proto", "https")
 				pr.Out.Header.Set("X-Forwarded-Prefix", ep.Binding.BasePath)

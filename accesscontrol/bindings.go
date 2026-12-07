@@ -244,11 +244,11 @@ func (e *Engine) bindingAdmin(w http.ResponseWriter, r *http.Request) {
 			if decision.Approve {
 				action = "binding.approve"
 			}
-			if err = e.record(Audit{Actor: "local-admin", Action: action, Target: b.Domain, Decision: "begin"}); err != nil {
+			if err = e.record(Audit{Actor: adminActor(r), Action: action, Target: b.Domain, Decision: "begin"}); err != nil {
 				http.Error(w, "audit unavailable", 503)
 				return
 			}
-			if err = e.Update(p); err != nil {
+			if err = e.updateAs(p, adminActor(r)); err != nil {
 				http.Error(w, err.Error(), 409)
 				return
 			}

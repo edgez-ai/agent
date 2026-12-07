@@ -55,6 +55,11 @@ func Start(dataPath, audience string) (*Engine, error) {
 		e.Close()
 		return nil, err
 	}
+	if err = e.startLAN(); err != nil {
+		_ = listener.Close()
+		_ = e.Close()
+		return nil, err
+	}
 	SetCurrent(e)
 	server := &http.Server{Handler: e.AdminHandler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 32 << 10}
 	go func() {
