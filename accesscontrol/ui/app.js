@@ -54,6 +54,19 @@ function renderEndpoints() {
     field(card, 'Denied path prefixes (comma separated)', endpoint.denyPaths.join(', '), value => endpoint.denyPaths = list(value));
     field(card, 'Allowed source CIDRs (empty allows any source)', endpoint.cidrs.join(', '), value => endpoint.cidrs = list(value));
     field(card, 'Require HTTPS at cloud entry', endpoint.requireHTTPS, value => endpoint.requireHTTPS = value, 'checkbox');
+    if (endpoint.binding) {
+      const heading = document.createElement('h3'); heading.textContent = 'Approved external sign-in returns'; card.append(heading);
+      endpoint.redirects ||= [];
+      endpoint.redirects.forEach((rule, ruleIndex) => {
+        const box = document.createElement('div'); box.className = 'card';
+        field(box, 'Request method', rule.method, value => rule.method = value.toUpperCase());
+        field(box, 'Application path (exact)', rule.path, value => rule.path = value);
+        field(box, 'HTTPS return address (exact; no query or fragment)', rule.url, value => rule.url = value);
+        removeButton(box, () => { endpoint.redirects.splice(ruleIndex, 1); renderEndpoints(); }); card.append(box);
+      });
+      const add = document.createElement('button'); add.type = 'button'; add.textContent = 'Add approved return address';
+      add.onclick = () => { endpoint.redirects.push({method:'POST',path:'',url:''}); renderEndpoints(); }; card.append(add);
+    }
     const row = document.createElement('div'); row.className = 'row';
     for (const [key, label] of [['ratePerMinute', 'Requests per minute (shared endpoint limit)'], ['maxBodyBytes', 'Maximum body bytes'], ['timeoutSeconds', 'Request timeout seconds']]) field(row, label, endpoint[key], value => endpoint[key] = value, 'number');
     card.append(row); removeButton(card, () => { policy.endpoints.splice(index, 1); renderEndpoints(); }); $('endpoints').append(card);

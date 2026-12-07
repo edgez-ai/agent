@@ -148,7 +148,7 @@ func (e *Engine) bindingCloud(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var b Binding
-	if json.Unmarshal(data, &b) != nil || b.validate() != nil || b.Status != "" {
+	if json.Unmarshal(data, &b) != nil || b.validate() != nil || b.Status != "" || len(b.Endpoint.Redirects) != 0 {
 		http.Error(w, "invalid binding", 400)
 		return
 	}

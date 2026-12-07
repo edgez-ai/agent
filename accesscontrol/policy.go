@@ -37,7 +37,16 @@ type ContainerTarget struct {
 	Port    int    `json:"port"`
 }
 
+// RedirectRule is a device-owner approval for one application method/path and
+// one external HTTPS callback. Query parameters may vary (OAuth code/state).
+type RedirectRule struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	URL    string `json:"url"`
+}
+
 type Endpoint struct {
+	Redirects      []RedirectRule   `json:"redirects,omitempty"`
 	Container      *ContainerTarget `json:"container,omitempty"`
 	Binding        *BindingIdentity `json:"binding,omitempty"`
 	ID             string           `json:"id"`
@@ -116,6 +125,22 @@ func (p Policy) Validate() error {
 			if !safePath(prefix) {
 				return errors.New("invalid path prefix")
 			}
+		}
+		if len(ep.Redirects) > 8 {
+			return errors.New("too many approved redirects")
+		}
+		redirects := map[string]bool{}
+		for _, rule := range ep.Redirects {
+			key := rule.Method + " " + rule.Path + " " + rule.URL
+			u, err := url.Parse(rule.URL)
+			if ep.Binding == nil || !ep.RequireHTTPS || !slices.Contains(ep.Methods, rule.Method) ||
+				!safePath(rule.Path) || strings.ContainsAny(rule.Path, "?%#\\") || err != nil ||
+				u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
+				u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || u.RawPath != "" ||
+				!safePath(u.Path) || strings.ContainsAny(u.Host, "*\\") || redirects[key] {
+				return errors.New("redirect requires one exact HTTPS callback and approved application method/path")
+			}
+			redirects[key] = true
 		}
 		for _, cidr := range ep.CIDRs {
 			if _, err := netip.ParsePrefix(cidr); err != nil {

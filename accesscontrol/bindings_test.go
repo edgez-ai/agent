@@ -15,6 +15,17 @@ import (
 func TestBindingRequiresLocalApprovalAndMatchesExposure(t *testing.T) {
 	e, signer := setup(t)
 	b := Binding{Domain: "nginx.edge.example.com", BasePath: "/", Public: true, Project: "project", Workload: "nginx", Endpoint: Endpoint{ID: "proposal", Enabled: true, Upstream: "http://127.0.0.1:8080", Principals: []string{"user:1"}, Methods: []string{"GET", "HEAD"}, AllowPaths: []string{"/"}, RequireHTTPS: true, RatePerMinute: 120, MaxBodyBytes: 1024, TimeoutSeconds: 30, Binding: &BindingIdentity{Domain: "nginx.edge.example.com", BasePath: "/", Public: true}}}
+	// External return rules are device-owner settings, never cloud proposals.
+	b.Endpoint.Redirects = []RedirectRule{{Method: "GET", Path: "/return", URL: "https://id.example.com/callback"}}
+	rejectedData, _ := json.Marshal(b)
+	rejectedDigest := sha256.Sum256(rejectedData)
+	rejectedRequest := signed(t, signer, "POST", "/edgez/http/_bindings?digest="+hex.EncodeToString(rejectedDigest[:]), bytes.NewReader(rejectedData))
+	rejected := httptest.NewRecorder()
+	e.Wrap(http.NotFoundHandler()).ServeHTTP(rejected, rejectedRequest)
+	if rejected.Code != 400 {
+		t.Fatal("cloud supplied a local-only redirect rule")
+	}
+	b.Endpoint.Redirects = nil
 	data, _ := json.Marshal(b)
 	digest := sha256.Sum256(data)
 	r := signed(t, signer, "POST", "/edgez/http/_bindings?digest="+hex.EncodeToString(digest[:]), bytes.NewReader(data))

@@ -261,3 +261,15 @@ The signed cloud tunnel and approved application HTTPS routes are separate and
 retain their existing authorization. Do not publish this management listener
 through an Internet-facing reverse proxy or NAT that masks remote clients as
 local peers; enforce LAN-only network/firewall access as defense in depth.
+
+### Device-owned external sign-in returns
+
+Domain-bound applications deny external HTTP redirects by default. A local
+owner may add up to eight `redirects` rules to an approved endpoint's policy.
+Each rule contains an exact source `method` and `path` plus one absolute HTTPS
+`url` without credentials, query, wildcard or fragment. Response query parameters
+may vary for OAuth code/state; host, port and path must match exactly. Rules do
+not apply to other source paths or methods. Same-domain redirects retain their
+existing relative normalization. Cloud binding proposals cannot set these rules.
+Use the LAN-only Agent UI under Approved external sign-in returns or its local
+owner policy API; changing policy revokes existing remote sessions as usual.

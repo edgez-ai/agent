@@ -141,6 +141,20 @@ func (e *Engine) proxyHTTP(w http.ResponseWriter, r *http.Request, ep Endpoint, 
 				base.Path = targetPath
 				resolved := base.ResolveReference(redirect)
 				publicRedirect := ep.Binding != nil && strings.EqualFold(resolved.Host, ep.Binding.Domain) && (resolved.Scheme == "https" || resolved.Scheme == "http")
+				// External callbacks stay denied unless the device owner approved
+				// this exact source method/path and HTTPS destination. Cloud
+				// proposals do not mutate an existing local policy approval.
+				if ep.Binding != nil && resolved.User == nil && resolved.Fragment == "" && safePath(resolved.Path) {
+					for _, rule := range ep.Redirects {
+						allowed, err := url.Parse(rule.URL)
+						if err == nil && r.Method == rule.Method && targetPath == rule.Path &&
+							resolved.Scheme == "https" && strings.EqualFold(resolved.Host, allowed.Host) &&
+							resolved.Path == allowed.Path && resolved.RawPath == allowed.RawPath {
+							resp.Header.Set("Location", resolved.String())
+							return nil
+						}
+					}
+				}
 				if (!publicRedirect && (resolved.Scheme != target.Scheme || resolved.Host != target.Host)) || resolved.User != nil || !safePath(resolved.Path) {
 					return errors.New("redirect leaves approved endpoint")
 				}
