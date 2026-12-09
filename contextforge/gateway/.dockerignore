@@ -1,0 +1,4 @@
+__pycache__/
+*.py[cod]
+ci-*.py
+test_*.py
