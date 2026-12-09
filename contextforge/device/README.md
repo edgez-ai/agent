@@ -59,7 +59,7 @@ independent of the ERP site's certificate and public route.
 
 ## Build and cutover
 
-The Agent repository owns the combined ARM64 image. The build compiles the Agent
+The Agent repository owns the combined AMD64 and ARM64 images. The build compiles the Agent
 from the current checkout and builds the
 ContextForge gateway and Web UI. The gateway uses the checked-out
 `contextforge/upstream` submodule source with the matching digest-pinned native

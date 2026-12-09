@@ -1,9 +1,9 @@
 # EdgeZ Agent with ContextForge
 
 This repository owns the device Agent, native HTTPS configuration, gateway
-runtime and ContextForge Web UI integrations. The ARM64 workflow builds one
-`edgez-device:sha-<agent-commit>` image and exports the compressed image with a
-SHA-256 checksum. The existing Agent workflow continues to build the standard
+runtime and ContextForge Web UI integrations. The workflow builds and tests
+`edgez-device:sha-<agent-commit>` on native AMD64 and ARM64 runners, exporting
+each compressed image with a SHA-256 checksum. The existing Agent workflow continues to build the standard
 Agent separately. The EdgeZ release branch publishes the verified all-in-one
 image to `ghcr.io/edgez-ai/agent:sha-<agent-commit>`.
 

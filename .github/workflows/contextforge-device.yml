@@ -1,4 +1,4 @@
-name: Agent with ContextForge ARM64
+name: Agent with ContextForge
 on:
   workflow_dispatch:
   push:
@@ -16,11 +16,27 @@ concurrency:
   group: device-contextforge-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  arm64:
+  device:
     permissions:
       contents: read
       packages: write
-    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            machine: aarch64
+            runner: ubuntu-24.04-arm
+            gateway_digest: sha256:89fef07ae5cda6f3e71f2c5d2fc3e9b003b63fd6f5f19f90912363a8afece126
+          - arch: amd64
+            machine: x86_64
+            runner: ubuntu-24.04
+            gateway_digest: sha256:8431f933a05e87f93f43b626c3a398882f4c61e511b346a6becefa4fadb4071e
+    runs-on: ${{ matrix.runner }}
+    env:
+      PLATFORM_ARCH: ${{ matrix.arch }}
+      HOST_ARCH: ${{ matrix.machine }}
+      GATEWAY_BASE_IMAGE: ghcr.io/ibm/mcp-context-forge:v1.1.2@${{ matrix.gateway_digest }}
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -48,19 +64,20 @@ jobs:
         run: |
           python3 -m unittest discover -s agent/contextforge/device -q
           python3 agent/contextforge/device/patch-agent.py agent
-          (cd agent && go test -race ./accesscontrol && make agent credential-helper healthy PLATFORM=linux ARCH=arm64)
+          (cd agent && go test -race ./accesscontrol && make agent credential-helper healthy PLATFORM=linux ARCH="$PLATFORM_ARCH")
       - name: Build the integrated ContextForge UI
         run: |
           python3 agent/contextforge/web-ui/patch.py upstream-ui --device-console
           docker build --build-arg VCS_REF="$GITHUB_SHA" -t edgez-device-console:ci upstream-ui
-      - name: Build the ARM64 gateway from the ContextForge fork
+      - name: Build the native gateway from the ContextForge fork
         run: |
-          test "$(uname -m)" = aarch64
+          test "$(uname -m)" = "$HOST_ARCH"
           revision=$(git -C agent/contextforge/upstream rev-parse HEAD)
           test "$revision" = "$(cat agent/contextforge/gateway/upstream.rev)"
           test "$revision" = "$(git -C agent rev-parse HEAD:contextforge/upstream)"
           python3 -m unittest discover -s agent/contextforge/gateway -q
           docker build --build-context contextforge-source=agent/contextforge/upstream \
+            --build-arg "GATEWAY_BASE_IMAGE=$GATEWAY_BASE_IMAGE" \
             --build-arg VCS_REF="$GITHUB_SHA" --build-arg CONTEXTFORGE_REVISION="$revision" \
             -t edgez-contextforge:ci agent/contextforge/gateway
           echo "IMAGE=edgez-contextforge:ci" >> "$GITHUB_ENV"
@@ -84,7 +101,7 @@ jobs:
           docker restart gateway
           curl --retry 60 --retry-all-errors --retry-delay 3 -fsS http://127.0.0.1:4444/health > /dev/null
           docker exec gateway python3 -c 'from pathlib import Path; import hashlib; assert Path("/data/probe.sha").read_text()==hashlib.sha256(Path("/data/secrets.json").read_bytes()).hexdigest()'
-          test "$(docker image inspect "$IMAGE" --format '{{.Architecture}}')" = arm64
+          test "$(docker image inspect "$IMAGE" --format '{{.Architecture}}')" = "$PLATFORM_ARCH"
           docker exec gateway python3 /app/edgez-check-plugins.py
           docker cp agent/contextforge/gateway/ci-audit.py gateway:/tmp/ci-audit.py
           docker exec gateway python3 /tmp/ci-audit.py
@@ -104,7 +121,7 @@ jobs:
         run: |
           docker build -f agent/contextforge/device/Dockerfile --build-arg GATEWAY_IMAGE=edgez-contextforge:ci \
             --build-arg CONSOLE_IMAGE=edgez-device-console:ci -t edgez-device:ci agent
-          test "$(docker image inspect edgez-device:ci --format '{{.Architecture}}')" = arm64
+          test "$(docker image inspect edgez-device:ci --format '{{.Architecture}}')" = "$PLATFORM_ARCH"
           docker run --rm --network none edgez-device:ci --help
           docker run --rm --network none --user 10001:10001 --entrypoint python3 edgez-device:ci \
             /opt/edgez-agent/unprivileged.py /usr/local/bin/node --version
@@ -114,7 +131,7 @@ jobs:
               /opt/edgez-agent/unprivileged.py /usr/local/bin/node --version
           done
 
-      - name: Verify the Docker enrollment command on a fresh ARM64 volume
+      - name: Verify the Docker enrollment command on a fresh volume
         run: |
           set -euo pipefail
           key=$(printf '%s' 'https://127.0.0.1:19000|127.0.0.1:18000|ci-fingerprint|1' | base64 -w0 | tr -d '=')
@@ -150,12 +167,12 @@ jobs:
         run: |
           set -o pipefail
           docker tag edgez-device:ci "edgez-device:sha-$GITHUB_SHA"
-          docker save "edgez-device:sha-$GITHUB_SHA" | gzip -1 > edgez-device-arm64.tar.gz
-          sha256sum edgez-device-arm64.tar.gz > edgez-device-arm64.tar.gz.sha256
+          docker save "edgez-device:sha-$GITHUB_SHA" | gzip -1 > edgez-device-$PLATFORM_ARCH.tar.gz
+          sha256sum edgez-device-$PLATFORM_ARCH.tar.gz > "edgez-device-$PLATFORM_ARCH.tar.gz.sha256"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: edgez-device-arm64
-          path: edgez-device-arm64.tar.gz*
+          name: edgez-device-${{ matrix.arch }}
+          path: edgez-device-${{ matrix.arch }}.tar.gz*
           compression-level: 0
       - name: Publish the verified all-in-one Agent image
         if: github.repository == 'edgez-ai/agent' && github.event_name == 'push' && github.ref == 'refs/heads/codex/contextforge-agent'
@@ -165,7 +182,26 @@ jobs:
           set -euo pipefail
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io' EXIT
-          image="ghcr.io/edgez-ai/agent:sha-$GITHUB_SHA"
+          image="ghcr.io/edgez-ai/agent:sha-$GITHUB_SHA-$PLATFORM_ARCH"
           docker tag edgez-device:ci "$image"
           docker push "$image"
+          docker buildx imagetools inspect "$image" >> "$GITHUB_STEP_SUMMARY"
+  publish:
+    needs: device
+    if: github.repository == 'edgez-ai/agent' && github.event_name == 'push' && github.ref == 'refs/heads/codex/contextforge-agent'
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    steps:
+      - name: Publish the multi-architecture manifest
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          image="ghcr.io/edgez-ai/agent:sha-$GITHUB_SHA"
+          docker buildx imagetools create --tag "$image" "$image-amd64" "$image-arm64"
+          docker buildx imagetools inspect --raw "$image" |
+            jq -e '([.manifests[].platform | .os + "/" + .architecture] | sort) == ["linux/amd64", "linux/arm64"]'
           docker buildx imagetools inspect "$image" >> "$GITHUB_STEP_SUMMARY"

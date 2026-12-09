@@ -1,5 +1,6 @@
-# Official v1.1.2 native ARM64 manifest; no AMD64 emulation.
-FROM ghcr.io/ibm/mcp-context-forge:v1.1.2@sha256:89fef07ae5cda6f3e71f2c5d2fc3e9b003b63fd6f5f19f90912363a8afece126
+# The default preserves the native ARM64 base for standalone Jetson gateway builds.
+ARG GATEWAY_BASE_IMAGE=ghcr.io/ibm/mcp-context-forge:v1.1.2@sha256:89fef07ae5cda6f3e71f2c5d2fc3e9b003b63fd6f5f19f90912363a8afece126
+FROM ${GATEWAY_BASE_IMAGE}
 ARG VCS_REF
 ARG CONTEXTFORGE_REVISION
 LABEL org.opencontainers.image.source="https://github.com/edgez-ai/agent" \
