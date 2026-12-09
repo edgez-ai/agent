@@ -23,7 +23,10 @@ COPY static /opt/edgez-static
 COPY config /root/.docker/
 COPY LICENSE /licenses/portainer-agent-LICENSE
 COPY contextforge/device/supervise.py contextforge/device/unprivileged.py contextforge/device/init-lan-tls.py /opt/edgez-agent/
-RUN node --version && redis-server --version && /opt/edgez-agent/agent --help >/dev/null
+# Docker initializes new named volumes from /data. The root-owned parent is
+# traversable by workers, while each child directory has its own identity.
+RUN chown 0:0 /data && chmod 0711 /data && \
+    node --version && redis-server --version && /opt/edgez-agent/agent --help >/dev/null
 ENV PATH="/opt/edgez-agent:${PATH}"
 EXPOSE 9081 9443
 HEALTHCHECK --interval=30s --timeout=10s --start-period=90s --retries=3 \

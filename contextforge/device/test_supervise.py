@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from supervise import REDIS_URL, oidc_environment, settings
+from supervise import REDIS_URL, load_settings, oidc_environment
 
 
 class OIDCConfigTest(unittest.TestCase):
@@ -40,9 +40,12 @@ class ApplianceConfigTest(unittest.TestCase):
     def test_fresh_configuration_persists_tls_and_uses_embedded_redis(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True), patch("os.chown"):
             root = Path(directory)
-            agent, origin, data, redis, redis_data, gateway, oidc = settings(root / "absent", root)
+            agent, origin, data, redis, redis_data, gateway, oidc = load_settings(root / "absent", root)
             self.assertEqual(origin, "https://localhost:9081")
             self.assertEqual(agent["EDGEZ_LOCAL_ACCESS"], "enabled")
+            state = Path(agent["DATA_PATH"])
+            self.assertEqual(state, root / "agent")
+            self.assertEqual(state.stat().st_mode & 0o077, 0)
             self.assertEqual(redis, REDIS_URL)
             self.assertEqual(data, root / "contextforge")
             self.assertEqual(redis_data, root / "contextforge-redis")
@@ -52,7 +55,7 @@ class ApplianceConfigTest(unittest.TestCase):
             key = Path(agent["EDGEZ_ACCESS_UI_KEY"])
             self.assertEqual(key.stat().st_mode & 0o077, 0)
             original = cert.read_bytes()
-            settings(root / "absent", root)
+            load_settings(root / "absent", root)
             self.assertEqual(cert.read_bytes(), original)
 
     def test_legacy_config_keeps_redis_and_explicit_tls(self):
@@ -63,8 +66,20 @@ class ApplianceConfigTest(unittest.TestCase):
             config = root / "contextforge.json"
             config.write_text(json.dumps({"gateway": {"APP_DOMAIN": "https://erp.example.net"},
                                           "redis_url": "redis://redis.example.net:6379/0"}))
-            agent, _, _, redis, redis_data, gateway, _ = settings(config, root)
+            agent, _, _, redis, redis_data, gateway, _ = load_settings(config, root)
             self.assertEqual(redis, "redis://redis.example.net:6379/0")
             self.assertIsNone(redis_data)
             self.assertEqual(agent["EDGEZ_ACCESS_UI_CERT"], "/run/console.crt")
             self.assertEqual(gateway["APP_DOMAIN"], "https://erp.example.net")
+
+
+    def test_supervisor_launches_agent_with_bootstrap_settings(self):
+        boot = ({"EDGEZ_LOCAL_ACCESS": "enabled"}, "https://localhost:9081",
+                Path("/data/contextforge"), REDIS_URL, None, {}, None)
+        with patch("supervise.load_settings", return_value=boot), patch("os.umask"), \
+                patch("supervise.launch") as launch, patch("sys.argv", ["supervise.py"]):
+            from supervise import main
+            launch.return_value.poll.return_value = 0
+            launch.return_value.returncode = 0
+            self.assertEqual(main(), 1)
+            self.assertEqual(launch.call_args.args[2], boot[0])

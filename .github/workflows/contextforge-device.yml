@@ -142,6 +142,10 @@ jobs:
             -e EDGE_ID=5fd2ca55-a204-4092-90e6-8a6c38bc8f3c -e EDGE_KEY="$key" edgez-device:ci
           ready() {
             for attempt in $(seq 1 36); do
+              if [ "$(docker inspect --format '{{.State.Running}}' edgez-fresh)" != true ]; then
+                docker logs --tail 50 edgez-fresh
+                return 1
+              fi
               if docker exec edgez-fresh python3 -c 'import glob, httpx, ssl; cert = glob.glob("/data/console-tls-localhost/ui.crt")[0]; client = httpx.Client(verify=ssl.create_default_context(cafile=cert), trust_env=False); client.get("https://localhost:9081/healthz").raise_for_status(); result = client.get("http://127.0.0.1:4446/tools"); assert result.status_code == 401' &&
                  docker exec edgez-fresh test -f /data/contextforge/secrets.json &&
                  docker exec edgez-fresh redis-cli ping | grep -Fxq PONG; then

@@ -31,7 +31,9 @@ server's MCP path. Keep port 4444 unpublished and on approved Docker networks.
 
 Run the standard EdgeZ enrollment command with the ARM64 image. The named
 `/data` volume holds both the Agent state and the generated ContextForge
-credentials, SQLite database, Redis data and LAN certificate. A separate
+credentials, SQLite database, Redis data and LAN certificate in separate
+owner-only directories. Use the cutover procedure below for an existing Agent
+volume that already has state at the volume root. A separate
 configuration file or Redis service is optional. The first administrator is
 `admin@example.com`; retrieve the generated password from
 `/data/contextforge/secrets.json` through an authorized shell on the device.

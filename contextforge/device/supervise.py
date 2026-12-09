@@ -103,8 +103,9 @@ def console_tls(console_origin, root, env):
     env.update(EDGEZ_ACCESS_UI_CERT=str(tls / "ui.crt"), EDGEZ_ACCESS_UI_KEY=str(tls / "ui.key"))
 
 
-def settings(config_path=CONFIG, shared_data=SHARED_DATA):
-    config = json.loads(config_path.read_text()) if config_path.is_file() else {}
+def load_settings(config_path=CONFIG, shared_data=SHARED_DATA):
+    configured = config_path.is_file()
+    config = json.loads(config_path.read_text()) if configured else {}
     agent_env = os.environ.copy()
     console_origin = agent_env.setdefault("EDGEZ_CONSOLE_ORIGIN", "https://localhost:9081")
     origin = urlsplit(console_origin)
@@ -116,7 +117,11 @@ def settings(config_path=CONFIG, shared_data=SHARED_DATA):
         raise ValueError("The device console and ERP require separate hostnames for cookie isolation")
     agent_env.setdefault("EDGEZ_LOCAL_ACCESS", "enabled")
     console_tls(console_origin, shared_data, agent_env)
-    data = DATA if config_path.is_file() and os.path.ismount(DATA) else shared_data / "contextforge"
+    if not configured and "DATA_PATH" not in agent_env:
+        if (shared_data / "agent_edge_key").exists() or (shared_data / "edgez-access").exists():
+            raise ValueError("Existing Agent state requires the legacy device configuration before upgrade")
+        agent_env["DATA_PATH"] = str(private_directory(shared_data / "agent", 0))
+    data = DATA if configured and os.path.ismount(DATA) else shared_data / "contextforge"
     data = private_directory(data, 10001)
     redis_url = config.get("redis_url", REDIS_URL)
     redis_data = None
@@ -138,7 +143,7 @@ def main():
     if len(sys.argv) > 1:
         os.execv(AGENT / "agent", [str(AGENT / "agent"), *sys.argv[1:]])
     os.umask(0o077)
-    agent_env, console_origin, data, redis_url, redis_data, gateway_options, oidc_options = settings()
+    agent_env, console_origin, data, redis_url, redis_data, gateway_options, oidc_options = load_settings()
     worker_env = {key: os.environ[key] for key in ("PATH", "LANG", "PYTHONPATH", "PYTHONUNBUFFERED") if key in os.environ}
     gateway = worker_env | gateway_options | {
         "HOME": str(data), "HOST": "127.0.0.1", "PORT": "4446",
