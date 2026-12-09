@@ -46,7 +46,7 @@ independent of the ERP site's certificate and public route.
 ## Build and cutover
 
 The Agent repository owns the combined ARM64 image. The build compiles the Agent
-from the current checkout, packages the pinned Caddy binary, and builds the
+from the current checkout and builds the
 ContextForge gateway and Web UI. The gateway uses the checked-out
 `contextforge/upstream` submodule source with the matching digest-pinned native
 dependency and asset image. The ordinary Agent build remains available. See the
@@ -133,13 +133,12 @@ OAuth2 and no OIDC must be configured using a supported broker connector.
 
 ERP OAuth for the finance MCP endpoint is independent of console sign-in.
 
-## Caddy and reverse-proxy management
+## Native HTTPS and reverse-proxy management
 
-The agent image includes a digest-pinned Caddy build for ARM64. Set
-`EDGEZ_CONSOLE_CADDY=true` to terminate LAN HTTPS at Caddy on the existing
-console listener and, when `EDGEZ_LAN_ADDR` is configured, on the application
-listener. Keep the existing host port bindings and the console certificate.
-Without this setting the native agent remains the TLS listener.
+The Agent terminates LAN HTTPS on the existing console listener and, when
+`EDGEZ_LAN_ADDR` is configured, on the application listener. When upgrading an
+existing installation, remove `EDGEZ_CONSOLE_CADDY` from the container
+configuration and keep the existing host port bindings and certificates.
 
 In **Reverse Proxy**, review each requested domain, its
 upstream, supported methods, allowed paths and request limit. Approve with the
@@ -151,14 +150,21 @@ or reject a pending request.
 To serve a domain over LAN HTTPS, choose an approved public root domain backed
 by a container service, enter its EdgeZ certificate broker details, and enable
 the route. The agent continues to validate and renew its dedicated domain
-certificate. Caddy picks up changes and renewed certificates automatically.
-Traffic goes through the agent’s existing endpoint policy and Docker target
-resolution. Its app backend and Caddy’s reload socket are private Unix
-sockets. The console uses its existing ContextForge admin authorization.
-The signed cloud tunnel still uses the agent’s existing policy.
+certificate and picks up renewed certificates automatically. Application
+traffic goes through the Agent’s endpoint policy and Docker target resolution.
+The console uses its existing ContextForge admin authorization. Public
+application traffic arrives through the signed EdgeZ cloud tunnel.
 
 **Audit → Device audit log** shows recent decisions with the ContextForge administrator,
 domain, action, and previous and new CIDRs. It also shows LAN route and
 certificate activity and endpoint enforcement. It does not expose broker
 tokens, TLS private keys or request bodies. The rotated agent log files remain
 the source for events outside the recent view.
+
+
+**Audit → HTTP request audit** defaults to signed cloud-tunnel traffic and
+can switch to LAN HTTPS. It shows recent application requests that reached
+the Agent, including signature verification outcome, method, domain, HTTP
+status, duration, peer IP, and request ID. It omits URL paths, query strings,
+headers, and bodies. The latest verified request is observed traffic. For
+requests blocked before the Agent, consult the cloud proxy logs.

@@ -37,7 +37,6 @@ describe("Device console pages", () => {
     vi.mocked(api.get).mockImplementation(async (path) => {
       if (path === "/api/device/policy") return policy;
       if (path === "/api/device/bindings") return [proposal];
-      if (path === "/api/device/proxy") return { caddy: true };
       return [];
     });
     render(<ReverseProxy />);
@@ -62,14 +61,28 @@ describe("Device console pages", () => {
     expect(router.navigate).toHaveBeenCalledWith("/app/audit?server=finance&trace=xyz");
   });
 
+  it("opens the signed-cloud HTTP audit and filters LAN on the server", async () => {
+    router.path += "?section=http";
+    vi.mocked(api.get).mockResolvedValue([{ time: "2026-12-09T10:00:00Z", requestId: "verified-request", status: 204,
+      decision: "complete", clientIp: "192.0.2.3",
+      http: { transport: "cloud", signature: "verified", method: "GET", domain: "erp.test", durationMs: 21.3 } }]);
+    render(<DeviceConsoleAudit />);
+    expect(await screen.findByText("Cloud · Verified")).toBeInTheDocument();
+    expect(screen.getByText("21.3 ms")).toBeInTheDocument();
+    expect(vi.mocked(api.get).mock.calls[0]?.[0]).toBe("/api/device/http-audit?transport=cloud");
+    fireEvent.change(screen.getByRole("combobox", { name: "Traffic source" }), { target: { value: "lan" } });
+    await waitFor(() => expect(vi.mocked(api.get).mock.calls[1]?.[0]).toBe("/api/device/http-audit?transport=lan"));
+  });
+
   it("keeps device pages and audit data unavailable to non-admins", async () => {
     auth.user.is_admin = false;
-    router.path += "?section=device";
+    router.path += "?section=http";
     vi.mocked(api.get).mockResolvedValue([]);
     render(<><ReverseProxy /><DeviceConsoleAudit /></>);
     expect(await screen.findByText("No accessible virtual servers.")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("platform administrator required");
     expect(screen.queryByRole("button", { name: "Device audit log" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "HTTP request audit" })).not.toBeInTheDocument();
     expect(vi.mocked(api.get).mock.calls.every(([path]) => !path.startsWith("/api/device/"))).toBe(true);
   });
 });

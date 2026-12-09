@@ -24,6 +24,7 @@ import (
 )
 
 type Audit struct {
+	HTTP      *HTTPAudit           `json:"http,omitempty"`
 	ClientIP  string               `json:"clientIp,omitempty"`
 	Geo       *edgeaccess.Location `json:"geo,omitempty"`
 	Time      time.Time            `json:"time"`
@@ -270,8 +271,16 @@ func (e *Engine) Wrap(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		started := time.Now()
+		isHTTP := strings.HasPrefix(r.URL.Path, "/edgez/http/")
 		if !canonicalRequestPath(r.URL) {
-			if err := e.record(Audit{Actor: "unverified", Action: "request", Target: "noncanonical-path", Decision: "deny", Status: http.StatusBadRequest}); err != nil {
+			rejected := Audit{Actor: "unverified", Action: "request", Target: "noncanonical-path", Decision: "deny", Status: http.StatusBadRequest}
+			if isHTTP {
+				rejected.HTTP = httpAudit(cloudHTTP, r.Method)
+				rejected.HTTP.Signature = "unverified"
+				rejected.HTTP.finish(started)
+			}
+			if err := e.record(rejected); err != nil {
 				http.Error(w, "audit storage unavailable", http.StatusServiceUnavailable)
 				return
 			}
@@ -283,7 +292,7 @@ func (e *Engine) Wrap(next http.Handler) http.Handler {
 		permission := DockerPermission(r.Method, r.URL.Path)
 		var endpoint *Endpoint
 		proxyPath := ""
-		if strings.HasPrefix(r.URL.Path, "/edgez/http/") {
+		if isHTTP {
 			permission = "http"
 			parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/edgez/http/"), "/", 2)
 			proxyPath = "/"
@@ -320,8 +329,19 @@ func (e *Engine) Wrap(next http.Handler) http.Handler {
 			c.Geo = nil
 		}
 		a := Audit{ClientIP: c.ClientIP, Geo: c.Geo, RequestID: c.Nonce, Actor: c.Actor, Visitor: c.Visitor, Action: permission, Target: target, Decision: decision}
+		if isHTTP {
+			a.HTTP = httpAudit(cloudHTTP, r.Method)
+			if authErr == nil {
+				a.HTTP.Signature = "verified"
+				a.HTTP.Domain = c.Domain
+			} else {
+				a.HTTP.Signature = "unverified"
+				a.RequestID, a.Visitor = "", ""
+			}
+		}
 		if !allowed {
 			a.Status = status
+			a.HTTP.finish(started)
 		}
 		auditErr := e.recordLocked(a)
 		var ctx context.Context
@@ -362,6 +382,7 @@ func (e *Engine) Wrap(next http.Handler) http.Handler {
 			http.Error(w, "access revoked", http.StatusForbidden)
 			a.Decision = "revoked"
 			a.Status = http.StatusForbidden
+			a.HTTP.finish(started)
 			_ = e.record(a)
 			return
 		}
@@ -375,6 +396,7 @@ func (e *Engine) Wrap(next http.Handler) http.Handler {
 		if a.Status == 0 {
 			a.Status = http.StatusOK
 		}
+		a.HTTP.finish(started)
 		_ = e.record(a) // a write failure makes all following operations fail closed
 	})
 }

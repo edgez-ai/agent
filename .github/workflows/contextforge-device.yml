@@ -1,4 +1,4 @@
-name: Agent with ContextForge and Caddy ARM64
+name: Agent with ContextForge ARM64
 on:
   workflow_dispatch:
   push:
@@ -102,11 +102,6 @@ jobs:
           docker build -f agent/contextforge/device/Dockerfile --build-arg GATEWAY_IMAGE=edgez-contextforge:ci \
             --build-arg CONSOLE_IMAGE=edgez-device-console:ci -t edgez-device:ci agent
           test "$(docker image inspect edgez-device:ci --format '{{.Architecture}}')" = arm64
-          container=$(docker create edgez-device:ci)
-          trap 'docker rm "$container" >/dev/null' EXIT
-          docker cp "$container:/usr/local/bin/caddy" "$RUNNER_TEMP/edgez-caddy"
-          chmod +x "$RUNNER_TEMP/edgez-caddy"
-          EDGEZ_TEST_CADDY="$RUNNER_TEMP/edgez-caddy" python3 -m unittest discover -s agent/contextforge/device -p 'test_caddy_runtime.py' -v
           docker run --rm --network none edgez-device:ci --help
           docker run --rm --network none --user 10001:10001 --entrypoint python3 edgez-device:ci \
             /opt/edgez-agent/unprivileged.py /usr/local/bin/node --version

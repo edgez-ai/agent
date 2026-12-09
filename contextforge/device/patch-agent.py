@@ -174,30 +174,6 @@ replace("bindings.go", '\t"reflect"\n', '\t"reflect"\n\t"slices"\n')
 for name in ("console_proxy.go", "console_proxy_test.go"):
     shutil.copyfile(Path(__file__).with_name(name), source / ("device_" + name))
 
-replace("start.go", 'listener, err := net.Listen("tcp", addr)', '''if os.Getenv("EDGEZ_CONSOLE_CADDY") == "true" {
-		addr = "127.0.0.1:9084"
-	}
-	listener, err := net.Listen("tcp", addr)''')
-replace("start.go", 'if cert != "" && key != "" {', 'if os.Getenv("EDGEZ_CONSOLE_CADDY") != "true" && cert != "" && key != "" {')
-replace("lan.go", 'listener, err := net.Listen("tcp", addr)', 'listener, err := listenLAN(addr)')
-replace("lan.go", 'go func() { _ = server.ServeTLS(listener, "", "") }()', '''go func() {
-		if listener.Addr().Network() == "unix" {
-			_ = server.Serve(listener)
-		} else {
-			_ = server.ServeTLS(listener, "", "")
-		}
-	}()''')
-replace("lan.go", 'if r.TLS == nil || !canonicalRequestPath(r.URL) {', '''peer, fromCaddy := caddyLANPeer(r)
-	if (!fromCaddy && r.TLS == nil) || !canonicalRequestPath(r.URL) {''')
-replace("lan.go", 'if host != strings.ToLower(r.TLS.ServerName) {', 'if !fromCaddy && host != strings.ToLower(r.TLS.ServerName) {')
-replace("lan.go", '''ip, _, err := net.SplitHostPort(r.RemoteAddr)
-	address, parseErr := netip.ParseAddr(ip)
-	if err != nil || parseErr != nil || (!address.IsPrivate() && !address.IsLoopback()) {''', '''if !fromCaddy {
-		peer, _, _ = net.SplitHostPort(r.RemoteAddr)
-	}
-	address, parseErr := netip.ParseAddr(peer)
-	address = address.Unmap()
-	if parseErr != nil || (!address.IsPrivate() && !address.IsLoopback()) {''')
 replace("bindings.go", '''	if r.Method == "DELETE" {
 		decision.Approve = false
 	}''', '''	remove := r.Method == "DELETE" || decision.Reject

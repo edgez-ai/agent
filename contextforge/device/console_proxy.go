@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -55,6 +54,25 @@ func reviewedCIDRs(values, proposed []string) ([]string, error) {
 }
 
 func (e *Engine) recentDeviceAudit(w http.ResponseWriter) {
+	e.recentAudit(w, func(entry Audit) bool {
+		return entry.Action != "console.GET" || entry.Decision == "deny"
+	})
+}
+
+func (e *Engine) recentHTTPAudit(w http.ResponseWriter, transport string) {
+	switch transport {
+	case "", cloudHTTP, lanHTTP:
+	default:
+		http.Error(w, "unknown HTTP transport", http.StatusBadRequest)
+		return
+	}
+	e.recentAudit(w, func(entry Audit) bool {
+		return entry.HTTP != nil && entry.Decision != "allow" &&
+			(transport == "" || transport == entry.HTTP.Transport)
+	})
+}
+
+func (e *Engine) recentAudit(w http.ResponseWriter, include func(Audit) bool) {
 	const limit = 100
 	const fileTail = 512 << 10
 	type snapshot struct {
@@ -99,7 +117,7 @@ func (e *Engine) recentDeviceAudit(w http.ResponseWriter) {
 		lines := bytes.Split(data, []byte("\n"))
 		for i := len(lines) - 1; i >= 0 && len(entries) < limit; i-- {
 			var entry Audit
-			if json.Unmarshal(lines[i], &entry) == nil && (entry.Action != "console.GET" || entry.Decision == "deny") {
+			if json.Unmarshal(lines[i], &entry) == nil && include(entry) {
 				entries = append(entries, entry)
 			}
 		}
@@ -109,39 +127,4 @@ func (e *Engine) recentDeviceAudit(w http.ResponseWriter) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(entries)
-}
-
-const caddyLANSocket = "/run/edgez-caddy/backend/lan.sock"
-
-func listenLAN(address string) (net.Listener, error) {
-	if os.Getenv("EDGEZ_CONSOLE_CADDY") != "true" {
-		return net.Listen("tcp", address)
-	}
-	if err := os.Remove(caddyLANSocket); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: caddyLANSocket, Net: "unix"})
-	if err != nil {
-		return nil, err
-	}
-	if err = os.Chown(caddyLANSocket, 0, 10003); err == nil {
-		err = os.Chmod(caddyLANSocket, 0660)
-	}
-	if err != nil {
-		listener.Close()
-		return nil, err
-	}
-	return listener, nil
-}
-
-func caddyLANPeer(r *http.Request) (string, bool) {
-	// Only the Caddy UID can traverse the backend directory and open its socket.
-	// Caddy replaces this header with the immediate IP before forwarding.
-	if local, ok := r.Context().Value(http.LocalAddrContextKey).(*net.UnixAddr); ok && local.Name == caddyLANSocket {
-		peer := r.Header.Get("X-Edgez-Caddy-Peer")
-		r.Header.Del("X-Edgez-Caddy-Peer")
-		return peer, true
-	}
-	r.Header.Del("X-Edgez-Caddy-Peer")
-	return "", false
 }

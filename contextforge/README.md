@@ -1,6 +1,6 @@
 # EdgeZ Agent with ContextForge
 
-This repository owns the device Agent, Caddy HTTPS configuration, gateway
+This repository owns the device Agent, native HTTPS configuration, gateway
 runtime and ContextForge Web UI integrations. The ARM64 workflow builds one
 `edgez-device:sha-<agent-commit>` image and exports the compressed image with a
 SHA-256 checksum. The existing Agent workflow continues to build the standard
@@ -8,7 +8,7 @@ Agent separately.
 
 | Path | Responsibility |
 | --- | --- |
-| `device/` | Combined image, Caddy configuration, Go access-control integration and process supervision |
+| `device/` | Combined image, native HTTPS, Go access-control integration and process supervision |
 | `gateway/` | Gateway packaging, operational audit, tracing and policy extensions |
 | `upstream/` | Git submodule of the [EdgeZ fork of IBM ContextForge](https://github.com/edgez-ai/mcp-context-forge) |
 | `web-ui/` | Pinned Web UI integration, BFF and the Docker Access, Reverse Proxy and Audit pages |

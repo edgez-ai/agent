@@ -6,7 +6,7 @@ const methods: Record<string, string[]> = {
   bindings: ["GET", "PUT", "DELETE"],
   lan: ["GET", "POST"],
   audit: ["GET"],
-  proxy: ["GET"],
+  "http-audit": ["GET"],
 };
 
 function protectWrite(request: FastifyRequest, reply: FastifyReply, done: HookHandlerDoneFunction) {
@@ -19,7 +19,7 @@ function protectWrite(request: FastifyRequest, reply: FastifyReply, done: HookHa
 }
 
 export default async function deviceAccess(fastify: FastifyInstance) {
-  fastify.route<{ Params: { resource: string } }>({
+  fastify.route<{ Params: { resource: string }; Querystring: { transport?: unknown } }>({
     method: ["GET", "PUT", "POST", "DELETE"],
     url: "/api/device/:resource",
     preHandler: [fastify.sessionAuth, protectWrite],
@@ -30,8 +30,16 @@ export default async function deviceAccess(fastify: FastifyInstance) {
       if (!allowed?.includes(request.method)) {
         return reply.code(404).send({ error: "device_operation_unavailable" });
       }
+      const target = new URL("http://127.0.0.1:9083/api/" + resource);
+      const transport = request.query.transport;
+      if (resource === "http-audit" && transport !== undefined) {
+        if (transport !== "cloud" && transport !== "lan") {
+          return reply.code(400).send({ error: "unknown_http_transport" });
+        }
+        target.searchParams.set("transport", transport);
+      }
       try {
-        const response = await fetch("http://127.0.0.1:9083/api/" + resource, {
+        const response = await fetch(target, {
           method: request.method,
           headers: {
             Authorization: "Bearer " + request.session!.bearerToken,

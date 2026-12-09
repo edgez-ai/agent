@@ -9,8 +9,6 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-import caddy_runtime
-
 AGENT = Path("/opt/edgez-agent")
 UI = "/opt/edgez-console"
 DATA = "/var/lib/contextforge"
@@ -103,18 +101,6 @@ def main():
         "ContextForge": ([sys.executable, "/app/edgez-entrypoint.py"], "/app", gateway, 10001),
         "ContextForge UI": (["/usr/local/bin/node", "dist/index.js"], UI, console, 10002),
     }
-    caddy_enabled = os.environ.get("EDGEZ_CONSOLE_CADDY") == "true"
-    if caddy_enabled:
-        caddy_runtime.setup()
-        caddy_env = worker_env | {"HOME": str(caddy_runtime.ROOT / "admin")}
-        caddy_config = caddy_runtime.ROOT / "caddy.json"
-        applied_config = caddy_runtime.render(os.environ)
-        caddy_runtime.atomic_write(caddy_config, applied_config)
-        workers["Caddy"] = (
-            [caddy_runtime.BINARY, "run", "--config", str(caddy_config)],
-            str(caddy_runtime.ROOT), caddy_env, caddy_runtime.UID,
-        )
-        next_caddy_check = time.monotonic() + 10
     try:
         children["agent"] = launch([str(AGENT / "agent")], AGENT, os.environ.copy())
         retry_after = dict.fromkeys(workers, 0.0)
@@ -128,21 +114,6 @@ def main():
                     retry_after[name] = now + 10
                 if name not in children and now >= retry_after[name]:
                     children[name] = launch(*settings)
-            if caddy_enabled and now >= next_caddy_check:
-                next_caddy_check = now + 10
-                try:
-                    candidate = caddy_runtime.render(os.environ)
-                    if candidate != applied_config:
-                        caddy_runtime.atomic_write(caddy_config, candidate)
-                        try:
-                            caddy_runtime.reload_config(caddy_config, caddy_env)
-                        except (OSError, subprocess.SubprocessError):
-                            caddy_runtime.atomic_write(caddy_config, applied_config)
-                            raise
-                        applied_config = candidate
-                        caddy_runtime.clean_certificates(applied_config)
-                except (OSError, ValueError, subprocess.SubprocessError) as error:
-                    print(f"Caddy configuration update failed ({type(error).__name__}); retrying", flush=True)
             time.sleep(0.5)
         return 0 if stopping else (children["agent"].returncode or 1)
     finally:

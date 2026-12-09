@@ -276,5 +276,5 @@ owner policy API; changing policy revokes existing remote sessions as usual.
 
 ## EdgeZ device console with ContextForge
 
-See the [ContextForge and Caddy build and deployment guide](contextforge/README.md)
+See the [ContextForge build and deployment guide](contextforge/README.md)
 for the combined ARM64 device image.

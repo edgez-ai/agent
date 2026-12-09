@@ -62,15 +62,14 @@ type Page = "docker" | "proxy";
 async function deviceSettings(page: Page) {
   if (page === "docker") {
     const policy = await api.get<Policy>("/api/device/policy");
-    return { policy, bindings: [], lan: [], proxy: undefined };
+    return { policy, bindings: [], lan: [] };
   }
-  const [policy, bindings, lan, proxy] = await Promise.all([
+  const [policy, bindings, lan] = await Promise.all([
     api.get<Policy>("/api/device/policy"),
     api.get<Binding[]>("/api/device/bindings"),
     api.get<LanRoute[]>("/api/device/lan"),
-    api.get<{ caddy: boolean }>("/api/device/proxy"),
   ]);
-  return { policy, bindings: bindings ?? [], lan: lan ?? [], proxy };
+  return { policy, bindings: bindings ?? [], lan: lan ?? [] };
 }
 
 export function DockerAccess() {
@@ -262,7 +261,6 @@ function DeviceSettings({ page }: { page: Page }) {
           <section className={panel}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div><h2 className="font-semibold">LAN HTTPS</h2><p className={caption}>Serve approved application domains on the device’s local HTTPS listener.</p></div>
-              <Badge variant="outline">{settings.proxy?.caddy ? "Caddy TLS" : "Agent TLS"}</Badge>
             </div>
             {settings.lan.map((route) => <div key={route.domain} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
               <div><p className="break-all text-sm font-medium">{route.domain}</p><p className={caption}>

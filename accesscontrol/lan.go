@@ -335,31 +335,36 @@ func (e *Engine) startLAN() error {
 	return nil
 }
 func (e *Engine) serveLAN(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
+	a := Audit{Actor: "local-lan", Action: "lan.http", Decision: "deny", HTTP: httpAudit(lanHTTP, r.Method)}
 	if r.TLS == nil || !canonicalRequestPath(r.URL) {
-		http.Error(w, "invalid local HTTPS request", 400)
+		e.rejectLANHTTP(w, a, started, "invalid local HTTPS request", 400)
 		return
 	}
 	host := strings.ToLower(r.Host)
 	if h, p, err := net.SplitHostPort(host); err == nil {
 		if p != "443" {
-			http.Error(w, "unexpected HTTPS port", 421)
+			e.rejectLANHTTP(w, a, started, "unexpected HTTPS port", 421)
 			return
 		}
 		host = h
 	}
 	if host != strings.ToLower(r.TLS.ServerName) {
-		http.Error(w, "host/SNI mismatch", 421)
+		e.rejectLANHTTP(w, a, started, "host/SNI mismatch", 421)
 		return
 	}
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	address, parseErr := netip.ParseAddr(ip)
+	address = address.Unmap()
 	if err != nil || parseErr != nil || (!address.IsPrivate() && !address.IsLoopback()) {
-		http.Error(w, "LAN source required", 403)
+		e.rejectLANHTTP(w, a, started, "LAN source required", 403)
 		return
 	}
+	a.ClientIP = address.String()
+	a.HTTP.Domain = host
 	routes, err := e.lanRoutes()
 	if err != nil {
-		http.Error(w, "LAN store unavailable", 503)
+		e.rejectLANHTTP(w, a, started, "LAN store unavailable", 503)
 		return
 	}
 	var route *lanRoute
@@ -371,12 +376,12 @@ func (e *Engine) serveLAN(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if route == nil {
-		http.NotFound(w, r)
+		e.rejectLANHTTP(w, a, started, "LAN route unavailable", 404)
 		return
 	}
 	ep, ok := e.localEndpoint(*route)
 	if !ok {
-		http.Error(w, "domain approval revoked", 403)
+		e.rejectLANHTTP(w, a, started, "domain approval revoked", 403)
 		return
 	}
 	claims := edgeaccess.Claims{Actor: "local-lan", Visitor: "local-network", Domain: host, BasePath: "/", Public: true, HTTPS: true, ClientIP: address.String()}
@@ -388,10 +393,16 @@ func (e *Engine) serveLAN(w http.ResponseWriter, r *http.Request) {
 	status := 403
 	e.mu.Lock()
 	allowed := e.endpointAllowedLocked(local, claims, r, r.URL.Path, &status)
-	a := Audit{Actor: claims.Actor, Visitor: claims.Visitor, ClientIP: claims.ClientIP, Action: "lan.http", Target: ep.ID, Decision: "deny", Status: status}
+	a.Visitor = claims.Visitor
+	a.Target = ep.ID
+	a.Status = status
 	if allowed {
 		a.Decision = "allow"
 		a.Status = 0
+		e.sequence++
+		a.RequestID = lanAuditID(started, e.sequence)
+	} else {
+		a.HTTP.finish(started)
 	}
 	auditErr := e.recordLocked(a)
 	var ctx context.Context
@@ -399,7 +410,6 @@ func (e *Engine) serveLAN(w http.ResponseWriter, r *http.Request) {
 	var id uint64
 	if allowed && auditErr == nil {
 		ctx, cancel = context.WithTimeout(r.Context(), time.Duration(ep.TimeoutSeconds)*time.Second)
-		e.sequence++
 		id = e.sequence
 		e.active[id] = cancel
 	}
@@ -422,6 +432,7 @@ func (e *Engine) serveLAN(w http.ResponseWriter, r *http.Request) {
 	if a.Status == 0 {
 		a.Status = 200
 	}
+	a.HTTP.finish(started)
 	_ = e.record(a)
 }
 
