@@ -1,12 +1,13 @@
-FROM portainer/base
+ARG BASE_IMAGE=portainer/base
+FROM ${BASE_IMAGE}
 
 ENV PATH="/app:$PATH"
 WORKDIR /app
 
-COPY dist/agent /app/
-COPY dist/docker-credential-portainer /app/
-COPY dist/healthy /app/
+ARG BINARIES=dist
+COPY ${BINARIES}/agent ${BINARIES}/docker-credential-portainer ${BINARIES}/healthy /app/
 
+COPY LICENSE /licenses/portainer-agent-LICENSE
 COPY static /app/static
 COPY config /root/.docker/
 
