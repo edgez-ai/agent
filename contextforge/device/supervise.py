@@ -1,4 +1,5 @@
 """Run device and ContextForge processes with separate operating-system identities."""
+import importlib
 import json
 import os
 import re
@@ -6,12 +7,15 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.parse import urlsplit
 
 AGENT = Path("/opt/edgez-agent")
 UI = "/opt/edgez-console"
-DATA = "/var/lib/contextforge"
+DATA = Path("/var/lib/contextforge")
+SHARED_DATA = Path("/data")
+REDIS_URL = "redis://127.0.0.1:6379/0"
 CONFIG = Path("/etc/edgez/contextforge.json")
 stopping = False
 
@@ -73,27 +77,82 @@ def oidc_environment(oidc):
         "SSO_KEYCLOAK_CLIENT_SECRET": secret,
     }
 
+def private_directory(path, uid):
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.is_symlink() or path.stat().st_mode & 0o077:
+        raise ValueError(f"{path} must be an owner-only directory")
+    os.chown(path, uid, uid)
+    return path
+
+
+def console_tls(console_origin, root, env):
+    cert, key = env.get("EDGEZ_ACCESS_UI_CERT"), env.get("EDGEZ_ACCESS_UI_KEY")
+    if bool(cert) != bool(key):
+        raise ValueError("Both console TLS paths are required")
+    if cert:
+        return
+    origin = urlsplit(console_origin)
+    identity = importlib.import_module("init-lan-tls")
+    host, _, _ = identity.identity(origin.hostname)
+    tls = root / f"console-tls-{host.replace(':', '_')}"
+    if not tls.exists():
+        with tempfile.TemporaryDirectory(dir=root) as staging:
+            generated = Path(staging) / "tls"
+            identity.generate(host, generated)
+            generated.rename(tls)
+    env.update(EDGEZ_ACCESS_UI_CERT=str(tls / "ui.crt"), EDGEZ_ACCESS_UI_KEY=str(tls / "ui.key"))
+
+
+def settings(config_path=CONFIG, shared_data=SHARED_DATA):
+    config = json.loads(config_path.read_text()) if config_path.is_file() else {}
+    agent_env = os.environ.copy()
+    console_origin = agent_env.setdefault("EDGEZ_CONSOLE_ORIGIN", "https://localhost:9081")
+    origin = urlsplit(console_origin)
+    if (origin.scheme != "https" or not origin.hostname or origin.username is not None
+            or origin.path or origin.query or origin.fragment):
+        raise ValueError("EDGEZ_CONSOLE_ORIGIN must be the exact HTTPS management origin")
+    options = config.get("gateway", {})
+    if urlsplit(options.get("APP_DOMAIN", "")).hostname == origin.hostname:
+        raise ValueError("The device console and ERP require separate hostnames for cookie isolation")
+    agent_env.setdefault("EDGEZ_LOCAL_ACCESS", "enabled")
+    console_tls(console_origin, shared_data, agent_env)
+    data = DATA if config_path.is_file() and os.path.ismount(DATA) else shared_data / "contextforge"
+    data = private_directory(data, 10001)
+    redis_url = config.get("redis_url", REDIS_URL)
+    redis_data = None
+    if redis_url == REDIS_URL:
+        redis_data = private_directory(shared_data / "contextforge-redis", 10003)
+    gateway_defaults = {
+        "APP_DOMAIN": console_origin, "GUNICORN_WORKERS": "1",
+        "MCPGATEWAY_ADMIN_API_ENABLED": "true", "MCPGATEWAY_UI_ENABLED": "false",
+        "MCP_CLIENT_AUTH_ENABLED": "true", "MCP_REQUIRE_AUTH": "true",
+        "AUTH_REQUIRED": "true", "SECURE_COOKIES": "true", "CORS_ENABLED": "false",
+        "PLATFORM_ADMIN_EMAIL": "admin@example.com",
+        "SSRF_PROTECTION_ENABLED": "true", "SSRF_ALLOW_LOCALHOST": "false",
+        "SSRF_ALLOW_PRIVATE_NETWORKS": "false", "OTEL_ENABLE_OBSERVABILITY": "false",
+    }
+    return agent_env, console_origin, data, redis_url, redis_data, gateway_defaults | options, config.get("oidc")
+
+
 def main():
     if len(sys.argv) > 1:
         os.execv(AGENT / "agent", [str(AGENT / "agent"), *sys.argv[1:]])
-    config = json.loads(CONFIG.read_text())
-    console_origin = os.environ["EDGEZ_CONSOLE_ORIGIN"]
-    if urlsplit(console_origin).hostname == urlsplit(config["gateway"].get("APP_DOMAIN", "")).hostname:
-        raise ValueError("The device console and ERP require separate hostnames for cookie isolation")
+    os.umask(0o077)
+    agent_env, console_origin, data, redis_url, redis_data, gateway_options, oidc_options = settings()
     worker_env = {key: os.environ[key] for key in ("PATH", "LANG", "PYTHONPATH", "PYTHONUNBUFFERED") if key in os.environ}
-    gateway = worker_env | config["gateway"] | {
-        "HOME": DATA, "HOST": "127.0.0.1", "PORT": "4446",
-        "DATABASE_URL": f"sqlite:///{DATA}/contextforge.db",
-        "EDGEZ_CONTEXTFORGE_DATA": DATA, "FORWARDED_ALLOW_IPS": "127.0.0.1",
+    gateway = worker_env | gateway_options | {
+        "HOME": str(data), "HOST": "127.0.0.1", "PORT": "4446",
+        "DATABASE_URL": f"sqlite:///{data}/contextforge.db",
+        "EDGEZ_CONTEXTFORGE_DATA": str(data), "FORWARDED_ALLOW_IPS": "127.0.0.1",
     }
     console = worker_env | {
         "HOST": "127.0.0.1", "PORT": "3000", "NODE_ENV": "production",
         "CONTEXTFORGE_URL": "http://127.0.0.1:4446", "COOKIE_SECURE": "true",
         "PUBLIC_ORIGIN": console_origin, "LOG_LEVEL": "warn",
-        "REDIS_URL": config["redis_url"], "REDIS_KEY_PREFIX": "edgez-device-console",
+        "REDIS_URL": redis_url, "REDIS_KEY_PREFIX": "edgez-device-console",
         "SESSION_TTL_SECONDS": "3600", "SSO_ENABLED": "false", "TRUST_PROXY": "false",
     }
-    oidc = oidc_environment(config.get("oidc"))
+    oidc = oidc_environment(oidc_options)
     gateway.update(oidc)
     console.update(oidc)
     children = {}
@@ -101,8 +160,14 @@ def main():
         "ContextForge": ([sys.executable, "/app/edgez-entrypoint.py"], "/app", gateway, 10001),
         "ContextForge UI": (["/usr/local/bin/node", "dist/index.js"], UI, console, 10002),
     }
+    if redis_data is not None:
+        workers = {"Redis": (["/usr/local/bin/redis-server", "--bind", "127.0.0.1",
+                              "--protected-mode", "yes", "--dir", str(redis_data),
+                              "--appendonly", "yes", "--save", "",
+                              "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"],
+                             redis_data, worker_env, 10003)} | workers
     try:
-        children["agent"] = launch([str(AGENT / "agent")], AGENT, os.environ.copy())
+        children["agent"] = launch([str(AGENT / "agent")], AGENT, agent_env)
         retry_after = dict.fromkeys(workers, 0.0)
         while not stopping and children["agent"].poll() is None:
             now = time.monotonic()

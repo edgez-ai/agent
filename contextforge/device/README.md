@@ -1,7 +1,7 @@
 # Jetson device console
 
 The device image runs the Portainer agent, ContextForge and its React UI/BFF in
-one container. ContextForge sessions use a private Redis service. Ollama stays on
+one container, with Redis bound to the container loopback by default. Ollama stays on
 the ERP workload network with its existing GPU runtime. The console is LAN-only
 by default. Open the root of the certificate-valid local HTTPS origin on port 9081. One
 ContextForge sign-in covers both the gateway and device management.
@@ -26,6 +26,20 @@ Their launch fails if they can open the Docker socket. They still share the
 container's kernel namespaces. The gateway admin API and BFF bind to loopback.
 The internal port 4444 forwards only the existing authenticated finance virtual
 server's MCP path. Keep port 4444 unpublished and on approved Docker networks.
+
+## Fresh enrollment
+
+Run the standard EdgeZ enrollment command with the ARM64 image. The named
+`/data` volume holds both the Agent state and the generated ContextForge
+credentials, SQLite database, Redis data and LAN certificate. A separate
+configuration file or Redis service is optional. The first administrator is
+`admin@example.com`; retrieve the generated password from
+`/data/contextforge/secrets.json` through an authorized shell on the device.
+The console uses `https://localhost:9081` by default. To access it across the
+LAN, set `EDGEZ_CONSOLE_ORIGIN` to the exact HTTPS origin the browser will use
+and publish port 9081 on the device's LAN address. Trust the generated public
+certificate on the client. The bootstrap process persists secrets and TLS
+material once per volume, with no shared default password.
 
 ## LAN certificate
 
@@ -66,7 +80,8 @@ dependency and asset image. The ordinary Agent build remains available. See the
    SQLite volume including any WAL/SHM files and its encrypted-state secrets.
    Never attach two live gateways to that database. Mount the copied volume at
    `/var/lib/contextforge` with its existing UID 10001 and owner-only permissions.
-4. Run private Redis with the existing ContextForge Redis data volume and the
+4. To retain an existing external Redis configuration, run private Redis with the
+   existing ContextForge Redis data volume and the
    DNS name `contextforge-ui-redis` on a device-owned bridge shared with the
    agent. The new session namespace prompts a fresh ContextForge login.
    Mount the generated config at `/etc/edgez/contextforge.json` read-only and

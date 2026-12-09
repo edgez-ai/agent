@@ -17,6 +17,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   arm64:
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 55
     steps:
@@ -111,6 +114,38 @@ jobs:
               /opt/edgez-agent/unprivileged.py /usr/local/bin/node --version
           done
 
+      - name: Verify the Docker enrollment command on a fresh ARM64 volume
+        run: |
+          set -euo pipefail
+          key=$(printf '%s' 'https://127.0.0.1:19000|127.0.0.1:18000|ci-fingerprint|1' | base64 -w0 | tr -d '=')
+          docker network create --internal edgez-fresh-net
+          docker run -d --name edgez-fresh --network edgez-fresh-net \
+            -v /var/run/docker.sock:/var/run/docker.sock -v /var/lib/docker/volumes:/var/lib/docker/volumes \
+            -v edgez-fresh-data:/data -e EDGE=1 -e EDGE_INSECURE_POLL=0 \
+            -e EDGE_ID=5fd2ca55-a204-4092-90e6-8a6c38bc8f3c -e EDGE_KEY="$key" edgez-device:ci
+          ready() {
+            for attempt in $(seq 1 36); do
+              if docker exec edgez-fresh python3 -c 'import glob, httpx, ssl; cert = glob.glob("/data/console-tls-localhost/ui.crt")[0]; client = httpx.Client(verify=ssl.create_default_context(cafile=cert), trust_env=False); client.get("https://localhost:9081/healthz").raise_for_status(); result = client.get("http://127.0.0.1:4446/tools"); assert result.status_code == 401' &&
+                 docker exec edgez-fresh test -f /data/contextforge/secrets.json &&
+                 docker exec edgez-fresh redis-cli ping | grep -Fxq PONG; then
+                return 0
+              fi
+              sleep 5
+            done
+            docker logs --tail 50 edgez-fresh
+            return 1
+          }
+          ready
+          before=$(docker exec edgez-fresh sha256sum /data/contextforge/secrets.json /data/console-tls-localhost/ui.crt)
+          test "$(docker exec edgez-fresh redis-cli SET edgez-ci-persistence test)" = OK
+          docker restart edgez-fresh
+          ready
+          test "$before" = "$(docker exec edgez-fresh sha256sum /data/contextforge/secrets.json /data/console-tls-localhost/ui.crt)"
+          test "$(docker exec edgez-fresh redis-cli GET edgez-ci-persistence)" = test
+          docker rm -f edgez-fresh
+          docker volume rm edgez-fresh-data
+          docker network rm edgez-fresh-net
+
       - name: Export verified agent image
         run: |
           set -o pipefail
@@ -122,3 +157,15 @@ jobs:
           name: edgez-device-arm64
           path: edgez-device-arm64.tar.gz*
           compression-level: 0
+      - name: Publish the verified all-in-one Agent image
+        if: github.repository == 'edgez-ai/agent' && github.event_name == 'push' && github.ref == 'refs/heads/codex/contextforge-agent'
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          image="ghcr.io/edgez-ai/agent:sha-$GITHUB_SHA"
+          docker tag edgez-device:ci "$image"
+          docker push "$image"
+          docker buildx imagetools inspect "$image" >> "$GITHUB_STEP_SUMMARY"

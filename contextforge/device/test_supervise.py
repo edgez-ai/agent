@@ -1,9 +1,11 @@
+import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from supervise import oidc_environment
+from supervise import REDIS_URL, oidc_environment, settings
 
 
 class OIDCConfigTest(unittest.TestCase):
@@ -32,3 +34,37 @@ class OIDCConfigTest(unittest.TestCase):
             os.chmod(secret, 0o644)
             with self.assertRaises(ValueError):
                 oidc_environment(broker)
+
+
+class ApplianceConfigTest(unittest.TestCase):
+    def test_fresh_configuration_persists_tls_and_uses_embedded_redis(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True), patch("os.chown"):
+            root = Path(directory)
+            agent, origin, data, redis, redis_data, gateway, oidc = settings(root / "absent", root)
+            self.assertEqual(origin, "https://localhost:9081")
+            self.assertEqual(agent["EDGEZ_LOCAL_ACCESS"], "enabled")
+            self.assertEqual(redis, REDIS_URL)
+            self.assertEqual(data, root / "contextforge")
+            self.assertEqual(redis_data, root / "contextforge-redis")
+            self.assertEqual(gateway["AUTH_REQUIRED"], "true")
+            self.assertIsNone(oidc)
+            cert = Path(agent["EDGEZ_ACCESS_UI_CERT"])
+            key = Path(agent["EDGEZ_ACCESS_UI_KEY"])
+            self.assertEqual(key.stat().st_mode & 0o077, 0)
+            original = cert.read_bytes()
+            settings(root / "absent", root)
+            self.assertEqual(cert.read_bytes(), original)
+
+    def test_legacy_config_keeps_redis_and_explicit_tls(self):
+        env = {"EDGEZ_CONSOLE_ORIGIN": "https://console.example.net",
+               "EDGEZ_ACCESS_UI_CERT": "/run/console.crt", "EDGEZ_ACCESS_UI_KEY": "/run/console.key"}
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, env, clear=True), patch("os.chown"):
+            root = Path(directory)
+            config = root / "contextforge.json"
+            config.write_text(json.dumps({"gateway": {"APP_DOMAIN": "https://erp.example.net"},
+                                          "redis_url": "redis://redis.example.net:6379/0"}))
+            agent, _, _, redis, redis_data, gateway, _ = settings(config, root)
+            self.assertEqual(redis, "redis://redis.example.net:6379/0")
+            self.assertIsNone(redis_data)
+            self.assertEqual(agent["EDGEZ_ACCESS_UI_CERT"], "/run/console.crt")
+            self.assertEqual(gateway["APP_DOMAIN"], "https://erp.example.net")
