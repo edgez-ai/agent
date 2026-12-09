@@ -273,3 +273,8 @@ not apply to other source paths or methods. Same-domain redirects retain their
 existing relative normalization. Cloud binding proposals cannot set these rules.
 Use the LAN-only Agent UI under Approved external sign-in returns or its local
 owner policy API; changing policy revokes existing remote sessions as usual.
+
+## EdgeZ device console with ContextForge
+
+See the [ContextForge and Caddy build and deployment guide](contextforge/README.md)
+for the combined ARM64 device image.

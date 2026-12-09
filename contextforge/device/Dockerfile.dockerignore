@@ -1,0 +1,14 @@
+**
+!dist/
+!dist/agent
+!dist/healthy
+!dist/docker-credential-portainer
+!static/
+!static/**
+!config/
+!config/**
+!LICENSE
+!contextforge/
+!contextforge/device/
+!contextforge/device/*.py
+!contextforge/device/CADDY-LICENSE

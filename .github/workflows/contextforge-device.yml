@@ -1,0 +1,129 @@
+name: Agent with ContextForge and Caddy ARM64
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop, codex/contextforge-agent]
+  pull_request:
+    paths:
+      - contextforge/**
+      - accesscontrol/**
+      - cmd/agent/**
+      - .gitmodules
+      - .github/workflows/contextforge-device.yml
+permissions:
+  contents: read
+concurrency:
+  group: device-contextforge-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          path: agent
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          repository: portainer/portainer
+          ref: 0fa764dc81c76bb7914d65d8e62b026d7c746899
+          path: server-ce
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          repository: contextforge-org/contextforge-web-ui
+          ref: 48fa90958f18655ec4a18ecfa3398308f7f69a2d
+          path: upstream-ui
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+      - name: Test and build the native agent
+        run: |
+          python3 -m unittest discover -s agent/contextforge/device -q
+          python3 agent/contextforge/device/patch-agent.py agent
+          (cd agent && go test -race ./accesscontrol && make agent credential-helper healthy PLATFORM=linux ARCH=arm64)
+      - name: Build the integrated ContextForge UI
+        run: |
+          python3 agent/contextforge/web-ui/patch.py upstream-ui --device-console
+          docker build --build-arg VCS_REF="$GITHUB_SHA" -t edgez-device-console:ci upstream-ui
+      - name: Build the ARM64 gateway from the ContextForge fork
+        run: |
+          test "$(uname -m)" = aarch64
+          revision=$(git -C agent/contextforge/upstream rev-parse HEAD)
+          test "$revision" = "$(cat agent/contextforge/gateway/upstream.rev)"
+          test "$revision" = "$(git -C agent rev-parse HEAD:contextforge/upstream)"
+          python3 -m unittest discover -s agent/contextforge/gateway -q
+          docker build --build-context contextforge-source=agent/contextforge/upstream \
+            --build-arg VCS_REF="$GITHUB_SHA" --build-arg CONTEXTFORGE_REVISION="$revision" \
+            -t edgez-contextforge:ci agent/contextforge/gateway
+          echo "IMAGE=edgez-contextforge:ci" >> "$GITHUB_ENV"
+      - name: Runtime and persistence checks
+        run: |
+          docker run -d --name gateway -p 127.0.0.1:4444:4444 -v gateway-data:/data \
+            -e DATABASE_URL=sqlite:////data/contextforge.db -e GUNICORN_WORKERS=1 \
+            -e APP_ROOT_PATH=/contextforge -e MCPGATEWAY_UI_ENABLED=true -e MCPGATEWAY_ADMIN_API_ENABLED=true \
+            -e PLUGINS_ENABLED=true -e PLUGINS_CONFIG_FILE=/app/edgez-plugins.yaml \
+            -e PLATFORM_ADMIN_EMAIL=admin@example.com -e AUTH_REQUIRED=true -e EDGEZ_EXECUTION_AUDIT_ENABLED=true \
+            -e OBSERVABILITY_ENABLED=true -e OBSERVABILITY_MAX_TRACES=10000 \
+            -e OBSERVABILITY_INCLUDE_PATHS='["^/(?:contextforge/)?servers/[^/]+/mcp/?$"]' \
+            -e OTEL_ENABLE_OBSERVABILITY=false -e OTEL_TRACES_EXPORTER=none \
+            -e SSRF_ALLOW_LOCALHOST=true -e SSRF_ALLOW_PRIVATE_NETWORKS=true \
+            -e MCP_CLIENT_AUTH_ENABLED=true -e MCP_REQUIRE_AUTH=true "$IMAGE"
+          curl --retry 60 --retry-all-errors --retry-delay 3 -fsS http://127.0.0.1:4444/health > /dev/null
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4444/tools)" = 401
+          curl -fsS http://127.0.0.1:4444/contextforge/static/css/tailwind.min.css > /dev/null
+          curl -fsS http://127.0.0.1:4444/contextforge/admin/login > /dev/null
+          docker exec gateway python3 -c 'from pathlib import Path; import hashlib; Path("/data/probe.sha").write_text(hashlib.sha256(Path("/data/secrets.json").read_bytes()).hexdigest())'
+          docker restart gateway
+          curl --retry 60 --retry-all-errors --retry-delay 3 -fsS http://127.0.0.1:4444/health > /dev/null
+          docker exec gateway python3 -c 'from pathlib import Path; import hashlib; assert Path("/data/probe.sha").read_text()==hashlib.sha256(Path("/data/secrets.json").read_bytes()).hexdigest()'
+          test "$(docker image inspect "$IMAGE" --format '{{.Architecture}}')" = arm64
+          docker exec gateway python3 /app/edgez-check-plugins.py
+          docker cp agent/contextforge/gateway/ci-audit.py gateway:/tmp/ci-audit.py
+          docker exec gateway python3 /tmp/ci-audit.py
+          docker cp agent/contextforge/gateway/ci-traces.py gateway:/tmp/ci-traces.py
+          docker exec gateway python3 /tmp/ci-traces.py
+          docker cp agent/contextforge/gateway/ci-policy.py gateway:/tmp/ci-policy.py
+          docker exec gateway python3 /tmp/ci-policy.py
+          docker cp agent/contextforge/gateway/ci-settings.py gateway:/tmp/ci-settings.py
+          docker exec gateway python3 /tmp/ci-settings.py
+          docker restart gateway
+          curl --retry 60 --retry-all-errors --retry-delay 3 -fsS http://127.0.0.1:4444/health > /dev/null
+          docker exec gateway python3 /tmp/ci-settings.py --verify
+      - name: Gateway diagnostics
+        if: failure()
+        run: docker logs --tail 60 gateway || true
+      - name: Build and verify unified image
+        run: |
+          docker build -f agent/contextforge/device/Dockerfile --build-arg GATEWAY_IMAGE=edgez-contextforge:ci \
+            --build-arg CONSOLE_IMAGE=edgez-device-console:ci -t edgez-device:ci agent
+          test "$(docker image inspect edgez-device:ci --format '{{.Architecture}}')" = arm64
+          container=$(docker create edgez-device:ci)
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker cp "$container:/usr/local/bin/caddy" "$RUNNER_TEMP/edgez-caddy"
+          chmod +x "$RUNNER_TEMP/edgez-caddy"
+          EDGEZ_TEST_CADDY="$RUNNER_TEMP/edgez-caddy" python3 -m unittest discover -s agent/contextforge/device -p 'test_caddy_runtime.py' -v
+          docker run --rm --network none edgez-device:ci --help
+          docker run --rm --network none --user 10001:10001 --entrypoint python3 edgez-device:ci \
+            /opt/edgez-agent/unprivileged.py /usr/local/bin/node --version
+          for uid in 10001 10002; do
+            docker run --rm --network none --user "$uid:$uid" \
+              -v /var/run/docker.sock:/var/run/docker.sock --entrypoint python3 edgez-device:ci \
+              /opt/edgez-agent/unprivileged.py /usr/local/bin/node --version
+          done
+
+      - name: Export verified agent image
+        run: |
+          set -o pipefail
+          docker tag edgez-device:ci "edgez-device:sha-$GITHUB_SHA"
+          docker save "edgez-device:sha-$GITHUB_SHA" | gzip -1 > edgez-device-arm64.tar.gz
+          sha256sum edgez-device-arm64.tar.gz > edgez-device-arm64.tar.gz.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: edgez-device-arm64
+          path: edgez-device-arm64.tar.gz*
+          compression-level: 0
