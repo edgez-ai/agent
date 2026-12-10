@@ -1,5 +1,5 @@
 import copy,json,unittest
-from finance_settings_core import DEFAULT,validate,rules,sample,SettingsError
+from finance_settings_core import DEFAULT,LEGACY_LLM,validate,rules,sample,SettingsError
 from finance_policy_core import mask,sanitize_result
 
 class SettingsTests(unittest.TestCase):
@@ -14,6 +14,19 @@ class SettingsTests(unittest.TestCase):
         data={'email':'jane@example.invalid','internal_note':'sensitive','amount':123.50}
         changed,_=mask(data,['internal_note'])
         self.assertEqual(changed,{'email':'[REDACTED]','internal_note':'[REDACTED]','amount':123.50})
+    def test_llm_is_optional_and_enabled_screening_requires_a_pinned_destination(self):
+        self.assertEqual(validate(DEFAULT)['model_mode'],'off')
+        with self.assertRaises(SettingsError):validate(DEFAULT|{'model_mode':'enforce'})
+        value=DEFAULT|LEGACY_LLM|{'model_mode':'enforce','llm_endpoint':'http://host.docker.internal:11434/','llm_require_gpu':False}
+        self.assertEqual(validate(value)['llm_endpoint'],'http://host.docker.internal:11434')
+        self.assertFalse(validate(value)['llm_require_gpu'])
+        for endpoint in ['file:///tmp/secret','http://user:password@host:11434','http://host:11434?token=secret','http://169.254.169.254','http://host:11434/api/chat','http://host:99999']:
+            with self.assertRaises(SettingsError):validate(value|{'llm_endpoint':endpoint})
+    def test_legacy_revisions_preserve_the_existing_pinned_gpu_policy(self):
+        old={k:v for k,v in DEFAULT.items() if k not in LEGACY_LLM}|{'model_mode':'enforce'}
+        migrated=validate(old)
+        self.assertEqual(migrated['model_mode'],'enforce')
+        for key,value in LEGACY_LLM.items():self.assertEqual(migrated[key],value)
     def test_sample_is_bounded_complete_and_retains_first_records(self):
         value={'message':{'items':[{'account':'[REDACTED]','amount':123.50,'currency':'SEK','description':'正常'*80} for _ in range(100)]}}
         result,truncated=sample(value)

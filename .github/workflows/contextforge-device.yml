@@ -1,6 +1,11 @@
 name: Agent with ContextForge
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish verified Agent images to the existing GHCR package
+        type: boolean
+        default: false
   push:
     branches: [develop, codex/contextforge-agent]
   pull_request:
@@ -179,7 +184,7 @@ jobs:
           path: edgez-device-${{ matrix.arch }}.tar.gz*
           compression-level: 0
       - name: Publish the verified all-in-one Agent image
-        if: github.repository == 'edgez-ai/agent' && github.event_name == 'push' && github.ref == 'refs/heads/codex/contextforge-agent'
+        if: github.repository == 'edgez-ai/agent' && ((github.event_name == 'push' && github.ref == 'refs/heads/codex/contextforge-agent') || (github.event_name == 'workflow_dispatch' && inputs.publish))
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: |
@@ -192,7 +197,7 @@ jobs:
           docker buildx imagetools inspect "$image" >> "$GITHUB_STEP_SUMMARY"
   publish:
     needs: device
-    if: github.repository == 'edgez-ai/agent' && github.event_name == 'push' && github.ref == 'refs/heads/codex/contextforge-agent'
+    if: github.repository == 'edgez-ai/agent' && ((github.event_name == 'push' && github.ref == 'refs/heads/codex/contextforge-agent') || (github.event_name == 'workflow_dispatch' && inputs.publish))
     runs-on: ubuntu-24.04
     permissions:
       packages: write

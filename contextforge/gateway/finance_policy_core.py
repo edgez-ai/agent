@@ -4,7 +4,7 @@ import json
 import re
 import unicodedata
 
-VERSION = 'finance-2'
+VERSION = 'finance-3'
 TOOLS = {'list-invoices', 'get-invoice', 'list-bank-transactions'}
 MASK = '[REDACTED]'
 FIELDS = {

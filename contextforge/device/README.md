@@ -1,8 +1,8 @@
 # Jetson device console
 
 The device image runs the Portainer agent, ContextForge and its React UI/BFF in
-one container, with Redis bound to the container loopback by default. Ollama stays on
-the ERP workload network with its existing GPU runtime. The console is LAN-only
+one container, with Redis bound to the container loopback by default. Ollama runs separately on the host or another server. It is not included in the
+Agent image. The console is LAN-only
 by default. Open the root of the certificate-valid local HTTPS origin on port 9081. One
 ContextForge sign-in covers both the gateway and device management.
 Open **Docker Access** to edit Docker permissions and **Reverse Proxy** to
@@ -185,3 +185,24 @@ the Agent, including signature verification outcome, method, domain, HTTP
 status, duration, peer IP, and request ID. It omits URL paths, query strings,
 headers, and bodies. The latest verified request is observed traffic. For
 requests blocked before the Agent, consult the cloud proxy logs.
+
+
+## Optional LLM approval
+
+In **Plugins → EdgeZFinancePolicy → View**, set **LLM approval** to Off, Enforce,
+or Observe. New configurations default to Off. Off sends no LLM requests and
+keeps the read-only tool rules and sensitive-field masking active. Existing saved
+policies retain their previous enforce/observe behavior and pinned GPU settings
+until an administrator changes them.
+
+To enable LLM approval, provide an Ollama-compatible endpoint, model name and
+its full digest from `/api/tags`. For Windows Docker Desktop with Ollama on the
+host, use `http://host.docker.internal:11434`. The endpoint must be reachable
+from the Agent; credentials and query parameters are not accepted in its URL.
+Keep service credentials in runtime secret storage, never in the image.
+
+**Require GPU for LLM approval** is optional. Leave it unchecked for a CPU-capable
+host endpoint. Enforce blocks model rejections; Observe records a valid model
+rejection while returning the rule-masked result. Enabled screening still rejects
+unavailable endpoints, changed model digests and malformed responses. LLM decisions
+cannot override hard rules or rewrite tool results.

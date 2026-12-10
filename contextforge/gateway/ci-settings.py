@@ -18,6 +18,8 @@ with httpx.Client(base_url='http://127.0.0.1:4444',trust_env=False,timeout=30) a
     endpoint='/servers/'+SERVER+'/finance-policy'
     assert c.get(endpoint).status_code in (401,403)
     original=c.get(endpoint,headers=auth);original.raise_for_status();assert original.json()['revision']==0
+    with SessionLocal() as db:
+        db.add(AuditTrail(action='edgez_finance_policy',resource_type='server',resource_id=SERVER,resource_name='list-invoices',correlation_id='ci-baseline-snapshot',user_id='policy',user_email=None,success=True,context={'stage':'pre','config_revision':0}));db.commit()
     custom=DEFAULT|{'max_results':5,'instructions':'TEST_PRIVATE_POLICY_INSTRUCTION','mask_fields':['internal_note']}
     r=c.put(endpoint,headers=auth,json={'expected_revision':0,'settings':custom});r.raise_for_status();assert r.json()['revision']==1
     assert c.put(endpoint,headers=auth,json={'expected_revision':0,'settings':DEFAULT}).status_code==409
@@ -27,6 +29,7 @@ with httpx.Client(base_url='http://127.0.0.1:4444',trust_env=False,timeout=30) a
         db.add(AuditTrail(action='edgez_finance_policy',resource_type='server',resource_id=SERVER,resource_name='list-invoices',correlation_id='ci-version-snapshot',user_id='policy',user_email=None,success=True,context={'stage':'pre','config_revision':1}));db.commit()
     r=c.put(endpoint,headers=auth,json={'expected_revision':1,'settings':DEFAULT});r.raise_for_status();assert r.json()['revision']==2
     plugin=FinancePolicyPlugin(PluginConfig(name='ci-settings-snapshot',kind='mcpgateway.edgez_finance_policy.FinancePolicyPlugin',mode='enforce',config={}))
+    assert plugin.settings('ci-baseline-snapshot','list-invoices','post')=={'revision':0,'settings':DEFAULT},'Baseline configuration must remain immutable for in-flight requests'
     assert plugin.settings('ci-version-snapshot','list-invoices','post')=={'revision':1,'settings':custom},'In-flight post hook must use its pre-hook revision'
     r=c.get(endpoint,headers=auth);r.raise_for_status();data=r.json();assert [row['revision']for row in data['history']]==[2,1]
     for permissions in [['servers.read'],['servers.read','plugins.read']]:
