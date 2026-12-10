@@ -144,6 +144,7 @@ def main():
         os.execv(AGENT / "agent", [str(AGENT / "agent"), *sys.argv[1:]])
     os.umask(0o077)
     agent_env, console_origin, data, redis_url, redis_data, gateway_options, oidc_options = load_settings()
+    importlib.import_module("public-console").provision(agent_env)
     worker_env = {key: os.environ[key] for key in ("PATH", "LANG", "PYTHONPATH", "PYTHONUNBUFFERED") if key in os.environ}
     gateway = worker_env | gateway_options | {
         "HOME": str(data), "HOST": "127.0.0.1", "PORT": "4446",

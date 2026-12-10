@@ -48,6 +48,10 @@ func deviceConsole(origin *url.URL, upstream string, local bool) http.Handler {
 			return
 		}
 		if !strings.EqualFold(r.Host, origin.Host) {
+			if local && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+				http.Redirect(w, r, origin.String()+r.URL.RequestURI(), http.StatusTemporaryRedirect)
+				return
+			}
 			http.Error(w, "Invalid console host", http.StatusMisdirectedRequest)
 			return
 		}

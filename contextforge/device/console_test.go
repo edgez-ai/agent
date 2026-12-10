@@ -37,7 +37,7 @@ func TestDeviceConsoleBoundaries(t *testing.T) {
 	}{
 		{"GET", "/", "192.168.12.6:1000", "device.test:9081", "", 302},
 		{"GET", "/app.js", "192.168.12.6:1000", "device.test:9081", "", 404},
-		{"GET", "/", "192.168.12.6:1000", "foreign.test", "", 421},
+		{"GET", "/", "192.168.12.6:1000", "foreign.test", "", 307},
 		{"GET", "/", "203.0.113.7:1000", "device.test:9081", "", 403},
 		{"GET", "/api/policy", "127.0.0.1:1000", "device.test:9081", "", 404},
 		{"GET", "/contextforge/", "192.168.12.6:1000", "device.test:9081", "", 404},

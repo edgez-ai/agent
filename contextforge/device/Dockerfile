@@ -22,7 +22,7 @@ COPY dist/agent dist/healthy dist/docker-credential-portainer /opt/edgez-agent/
 COPY static /opt/edgez-static
 COPY config /root/.docker/
 COPY LICENSE /licenses/portainer-agent-LICENSE
-COPY contextforge/device/supervise.py contextforge/device/unprivileged.py contextforge/device/init-lan-tls.py /opt/edgez-agent/
+COPY contextforge/device/supervise.py contextforge/device/unprivileged.py contextforge/device/init-lan-tls.py contextforge/device/public-console.py /opt/edgez-agent/
 # Docker initializes new named volumes from /data. The root-owned parent is
 # traversable by workers, while each child directory has its own identity.
 RUN chown 0:0 /data && chmod 0711 /data && \
