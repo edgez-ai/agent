@@ -8,7 +8,7 @@ USER root
 RUN microdnf install -y --nodocs --setopt=install_weak_deps=0 gcc make gzip tar
 ADD --checksum=sha256:07c679c013fd82513299733bddf91999bbbc830351ec9ea985a533b09a595d76 https://download.redis.io/releases/redis-7.2.17.tar.gz /tmp/redis.tar.gz
 RUN mkdir /tmp/redis && tar -xzf /tmp/redis.tar.gz -C /tmp/redis --strip-components=1 && \
-    make -C /tmp/redis -j2 MALLOC=libc OPTIMIZATION=-O2 redis-server redis-cli
+    make -C /tmp/redis -j2 MALLOC=libc OPTIMIZATION=-O2
 
 FROM ${GATEWAY_IMAGE}
 USER root
