@@ -98,7 +98,7 @@ change('src/components/plugins/PluginResults.tsx','          {configEntries.leng
 if device_console:
  change('Dockerfile', 'RUN npm run build\n\n# ---- BFF dependencies ----',
         'RUN npm run build\nCOPY --chown=1001:0 vitest.config.ts ./\n'
-        'RUN npm test -- src/pages/DeviceConsoleNavigation.test.tsx src/pages/Audit.test.tsx\n\n# ---- BFF dependencies ----')
+        'RUN npm test -- src/pages/DeviceConsoleNavigation.test.tsx src/pages/Audit.test.tsx src/components/plugins/FinancePolicySettings.test.tsx\n\n# ---- BFF dependencies ----')
  change('src/api/client.ts','headers["X-CSRF-Token"] = currentCsrfToken;',
         'headers["X-Frappe-CSRF-Token"] = currentCsrfToken;')
  change('server/src/routes/auth/sso-callback.ts',
