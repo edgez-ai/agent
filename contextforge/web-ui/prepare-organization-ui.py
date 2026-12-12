@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import shutil
 from pathlib import Path
 import subprocess
 
@@ -89,7 +90,7 @@ const PasswordChangeRequired = lazyNamed(
 }
 ''')
 for page in ("Agents", "RestApi", "Grpc", "LLMProviders", "LLMModels", "Metrics", "Observability",
-             "Plugins", "Performance", "Maintenance", "Settings", "ServerCatalog"):
+             "Performance", "Maintenance", "Settings", "ServerCatalog"):
     replace("src/App.tsx", f'const {page} = lazyNamed(() => import("./pages/{page}"), "{page}");\n')
 for route, page in (
     ("forgot-password", "ForgotPassword"), ("reset-password/:token", "ResetPassword"),
@@ -97,7 +98,7 @@ for route, page in (
     ("agents", "Agents"), ("rest-api", "RestApi"), ("grpc", "Grpc"),
     ("users", "UsersRedirect"), ("teams", "TeamsRedirect"), ("tokens", "TokensRedirect"),
     ("llm/providers", "LLMProviders"), ("llm/models", "LLMModels"), ("metrics", "Metrics"),
-    ("observability", "Observability"), ("plugins", "Plugins"), ("performance", "Performance"),
+    ("observability", "Observability"), ("performance", "Performance"),
     ("maintenance", "Maintenance"), ("settings", "Settings"), ("settings/:tab", "Settings"),
     ("server-catalog", "ServerCatalog"),
 ):
@@ -107,8 +108,6 @@ replace("src/App.tsx", '  { path: "/app/login", component: Login },',
 
 replace("src/api/client.ts", '    "X-Requested-With": "XMLHttpRequest",',
         '    "X-Requested-With": "XMLHttpRequest",\n    "X-Appwrite-Project": "console",')
-replace("src/App.tsx", 'const CreateServer = lazyNamed(() => import("./pages/CreateServer"), "CreateServer");\n')
-replace("src/App.tsx", '  { path: "/app/gateways/create-server", component: CreateServer },\n')
 
 app = root / "src/App.tsx"
 source = app.read_text()
@@ -126,7 +125,7 @@ start = source.index("        {/* Ecosystem Section */}")
 end = source.index("    </Sidebar>", start)
 source = source[:start] + "      </SidebarContent>\n" + source[end:]
 sidebar.write_text(source)
-for imported in ("Blocks", "Code", "House", "MessageSquareMore", "Settings", "Shapes", "Unplug", "SidebarFooter"):
+for imported in ("Code", "House", "MessageSquareMore", "Settings", "Shapes", "Unplug", "SidebarFooter"):
     replace("src/components/layout/Sidebar.tsx", f"  {imported},\n")
 replace("src/components/layout/Sidebar.tsx", '  { labelKey: "navigation.dashboard", path: "/app/", icon: House },\n')
 replace("src/components/layout/Sidebar.tsx", 'import { AgentIcon } from "../icons/AgentIcon.tsx";\n')
@@ -228,6 +227,35 @@ for page, kind, permission, add_card in (
   </p>
 )}}'''
     path.write_text(source[:newline] + "".join(indent + line + "\n" for line in empty.splitlines()) + source[newline:])
+
+replace("src/components/layout/Sidebar.tsx",
+        'import { useIntl } from "react-intl";',
+        'import { useIntl } from "react-intl";\nimport { useAuth } from "@/auth/useAuth";')
+replace("src/components/layout/Sidebar.tsx",
+        '  { labelKey: "navigation.prompts", path: "/app/prompts", icon: MessageSquareCode },',
+        '  { labelKey: "navigation.prompts", path: "/app/prompts", icon: MessageSquareCode },\n'
+        '  { labelKey: "navigation.plugins", path: "/app/plugins", icon: Blocks },')
+replace("src/components/layout/Sidebar.tsx", '  const intl = useIntl();',
+        '  const intl = useIntl();\n  const { hasPermission, permissionsLoading } = useAuth();')
+replace("src/components/layout/Sidebar.tsx", '      .filter((item) => !item.hidden)',
+        '      .filter((item) => !item.hidden && (item.path !== "/app/plugins" || '
+        '(!permissionsLoading && hasPermission("plugins.read"))))')
+
+plugin_component = "src/components/plugins/OrganizationPluginBindings.tsx"
+shutil.copyfile(Path(__file__).with_name("overlay") / plugin_component, root / plugin_component)
+replace("src/pages/Plugins.tsx", 'import { useIntl } from "react-intl";',
+        'import { useIntl } from "react-intl";\n'
+        'import { OrganizationPluginBindings } from "@/components/plugins/OrganizationPluginBindings";\n'
+        'import { useAuth } from "@/auth/useAuth";')
+replace("src/pages/Plugins.tsx", 'export function Plugins() {',
+        'export function Plugins() {\n  const { hasPermission } = useAuth();')
+replace("src/pages/Plugins.tsx", '    <PluginsPageLayout>\n      <PluginToolbar',
+        '    <PluginsPageLayout>\n      {hasPermission("tools.manage_plugins") && <OrganizationPluginBindings plugins={allPlugins} />}\n'
+        '      <PluginToolbar')
+replace("src/pages/Plugins.tsx", '      <PluginsPageLayout>\n        <div role="status"',
+        '      <PluginsPageLayout>\n'
+        '        {hasPermission("tools.manage_plugins") && <OrganizationPluginBindings plugins={allPlugins} />}\n'
+        '        <div role="status"')
 
 auth = root / "src/auth/AuthContext.tsx"
 source = auth.read_text()
