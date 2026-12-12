@@ -40,6 +40,13 @@ def install(app):
         if not db.execute(select(head.c.server_id).where(head.c.server_id==SERVER)).first():
             try:db.execute(insert(head).values(server_id=SERVER,revision=0,settings=json.dumps(DEFAULT)));db.commit()
             except IntegrityError:db.rollback()
+        # Pin the actual baseline, including legacy revision-zero defaults, so
+        # an in-flight post hook cannot silently use a different model mode.
+        baseline=load(db)
+        if baseline['revision']==0 and not db.execute(select(history.c.revision).where(history.c.revision==0)).first():
+            try:
+                db.execute(insert(history).values(revision=0,settings=json.dumps(baseline['settings']),created_at=datetime.now(timezone.utc).isoformat()));db.commit()
+            except IntegrityError:db.rollback()
     async def authorize(server_id,request,db,user):
         from mcpgateway.edgez_audit import authorize_server
         if server_id!=SERVER:raise HTTPException(404,'Finance policy not found')
@@ -49,7 +56,7 @@ def install(app):
     @require_permission('admin.system_config')
     async def get_policy(server_id:str,request:Request,response:Response,db=Depends(get_db),user=Depends(get_current_user_with_permissions)):
         await authorize(server_id,request,db,user);response.headers['Cache-Control']='no-store'
-        revisions=db.execute(select(history).order_by(history.c.revision.desc()).limit(30)).mappings().all()
+        revisions=db.execute(select(history).where(history.c.revision>0).order_by(history.c.revision.desc()).limit(30)).mappings().all()
         from mcpgateway.edgez_finance_policy_core import SYSTEM
         from mcpgateway.edgez_finance_settings_core import EXTRA_SYSTEM
         return {**load(db),'base_prompt':SYSTEM+'\n'+EXTRA_SYSTEM,'defaults':copy.deepcopy(DEFAULT),'history':[dict(row)|{'settings':validate(json.loads(row['settings']))} for row in revisions]}

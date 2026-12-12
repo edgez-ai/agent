@@ -13,6 +13,7 @@ values=json.loads(Path('/data/secrets.json').read_text());os.environ.update(valu
 from mcpgateway.db import SessionLocal,AuditTrail
 from sqlalchemy import select
 from mcpgateway.edgez_finance_policy import SERVER,MODEL,MODEL_DIGEST
+from mcpgateway.edgez_finance_settings_core import DEFAULT,LEGACY_LLM
 
 private={'account_number':'1234-567890','email':'jane@example.invalid','personnummer':'19900101-1234',
          'phone':'+46701234567','amount':123.50,'currency':'SEK','date':'2026-12-08'}
@@ -42,6 +43,8 @@ try:
             r.raise_for_status();tools.append(r.json())
         r=c.post('/servers',headers=auth,json={'server':{'id':SERVER,'name':'Synthetic finance policy acceptance','associated_tools':[tool['id'] for tool in tools]},'visibility':'private'})
         r.raise_for_status();assert r.json()['id']==SERVER
+        policy=c.get('/servers/'+SERVER+'/finance-policy',headers=auth);policy.raise_for_status()
+        c.put('/servers/'+SERVER+'/finance-policy',headers=auth,json={'expected_revision':policy.json()['revision'],'settings':DEFAULT|LEGACY_LLM|{'model_mode':'enforce'}}).raise_for_status()
         headers={**auth,'Accept':'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25'}
         result=c.post('/servers/'+SERVER+'/mcp/',headers=headers,json={'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':'2025-11-25','capabilities':{},'clientInfo':{'name':'synthetic-policy-ci','version':'1'}}})
         message(result)
