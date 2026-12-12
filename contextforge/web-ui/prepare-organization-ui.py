@@ -284,6 +284,17 @@ for locale, label in (("en-US", "Audit"), ("es-ES", "Auditoría"), ("pt-BR", "Au
     messages["navigation.audit"] = label
     messages_path.write_text(json.dumps(messages, indent=2, ensure_ascii=False) + "\n")
 
+endpoint = root / "src/components/gateways/utils.ts"
+source = endpoint.read_text()
+start = source.index("// Prefers the gateway-supplied")
+end = source.index("export function getTagDisplay", start)
+endpoint.write_text(source[:start] + '''export function getVirtualServerEndpoint(server: Pick<VirtualServer, "id">) {
+  const path = `/v1/contextforge/servers/${encodeURIComponent(server.id)}/mcp`;
+  return typeof window === "undefined" ? path : window.location.origin + path;
+}
+
+''' + source[end:])
+
 auth = root / "src/auth/AuthContext.tsx"
 source = auth.read_text()
 start = source.index("if (data.authenticated && data.user)")
