@@ -28,12 +28,17 @@ access independently of Docker permissions. To delegate edits to Docker access g
 
 ## Appwrite authentication
 
-Agent settings changes in Console require a fresh Appwrite Authenticator code.
-The local port uses the same Appwrite organization administrator. Request a
-sign-in code on the local page, then approve it from the device's Agent settings
-in Console with an Authenticator code. The local browser session expires after
-one hour. The Agent's protected bootstrap token is available to the device
-owner from the host for recovery API calls.
+Each device has its own Authenticator setup key. On the local management page,
+open **Set up this device’s Authenticator** and enter the recovery token stored
+in the device's protected Agent data directory. Add the displayed key as a
+time-based account in your Authenticator. The Agent displays the key only once.
+
+Appwrite authenticates the organization administrator. When saving Agent settings
+or approving local sign-in in Console, enter the Authenticator code for the
+selected **device**. The device verifies the code and rejects reuse. To open the
+local management UI, request a sign-in code there and approve it from Console.
+The local session expires after one hour. The recovery token remains a host-only
+recovery credential.
 
 ## Existing devices
 

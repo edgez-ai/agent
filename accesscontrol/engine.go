@@ -38,27 +38,28 @@ type Audit struct {
 }
 
 type Engine struct {
-	containerMu   sync.Mutex
-	lanMu         sync.Mutex
-	lanServer     *http.Server
-	lanStop       chan struct{}
-	lanClose      sync.Once
-	mu            sync.Mutex
-	dir, audience string
-	adminHash     [32]byte
-	policy        Policy
-	nonces        map[string]int64
-	active        map[uint64]accessLease
-	connections   map[net.Conn]bool
-	sequence      uint64
-	audit         *os.File
-	auditSize     int64
-	auditError    error
-	limits        map[string]window
-	localLogins   map[string]localLogin
-	localSessions map[string]localSession
-	adminWindow   window
-	pairWindow    window
+	containerMu     sync.Mutex
+	lanMu           sync.Mutex
+	lanServer       *http.Server
+	lanStop         chan struct{}
+	lanClose        sync.Once
+	mu              sync.Mutex
+	dir, audience   string
+	adminHash       [32]byte
+	policy          Policy
+	nonces          map[string]int64
+	active          map[uint64]accessLease
+	connections     map[net.Conn]bool
+	sequence        uint64
+	audit           *os.File
+	auditSize       int64
+	auditError      error
+	limits          map[string]window
+	localLogins     map[string]localLogin
+	localSessions   map[string]localSession
+	deviceOTPWindow window
+	adminWindow     window
+	pairWindow      window
 }
 
 type accessLease struct {
@@ -529,11 +530,16 @@ func (e *Engine) AdminHandler() http.Handler {
 		// No cookie authentication or CORS. Cross-origin forms cannot supply a bearer token.
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		hash := sha256.Sum256([]byte(token))
+		recovery := subtle.ConstantTimeCompare(hash[:], e.adminHash[:]) == 1
+		if r.URL.Path == "/api/device-authenticator" && recovery {
+			e.configureDeviceAuthenticator(w, r)
+			return
+		}
 		localContext, localSession := e.localSessionContext(r.Context(), token)
 		if localSession {
 			r = r.WithContext(localContext)
 		}
-		if !localSession && subtle.ConstantTimeCompare(hash[:], e.adminHash[:]) != 1 {
+		if !localSession && !recovery {
 			e.mu.Lock()
 			if time.Since(e.adminWindow.start) >= time.Minute {
 				e.adminWindow = window{start: time.Now()}

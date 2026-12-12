@@ -11,6 +11,32 @@ import (
 	"time"
 )
 
+func enrollTestDevice(t *testing.T, e *Engine) deviceAuthenticator {
+	t.Helper()
+	r := httptest.NewRequest("POST", "/api/device-authenticator", nil)
+	r.RemoteAddr = "127.0.0.1:8080"
+	r.Header.Set("Authorization", "Bearer "+strings.Repeat("s", 48))
+	w := httptest.NewRecorder()
+	e.AdminHandler().ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("enrollment failed: %d %s", w.Code, w.Body)
+	}
+	state, err := e.deviceAuthenticatorLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+func otpForTest(t *testing.T, state deviceAuthenticator) string {
+	t.Helper()
+	seed, err := deviceSecretEncoding.DecodeString(state.Secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return deviceOTP(seed, time.Now().Unix()/30)
+}
+
 func TestLocalLoginRequiresSignedConsoleApproval(t *testing.T) {
 	e, signer := setup(t)
 	p := e.Policy()
@@ -30,6 +56,7 @@ func TestLocalLoginRequiresSignedConsoleApproval(t *testing.T) {
 		}
 		return w
 	}
+	authenticator := enrollTestDevice(t, e)
 	pair := local("POST", "/api/local-sign-in", nil, "", 200)
 	var proof map[string]string
 	if err := json.Unmarshal(pair.Body.Bytes(), &proof); err != nil {
@@ -38,7 +65,7 @@ func TestLocalLoginRequiresSignedConsoleApproval(t *testing.T) {
 	body := pair.Body.Bytes()
 	local("POST", "/api/local-sign-in/finish", body, "", 202)
 	h := e.Wrap(http.NotFoundHandler())
-	approval, err := json.Marshal(map[string]string{"localLoginCode": proof["code"], "administrator": "owner"})
+	approval, err := json.Marshal(map[string]string{"localLoginCode": proof["code"], "administrator": "owner", "deviceOTP": otpForTest(t, authenticator)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +112,7 @@ func TestCloudGrantSaveKeepsApplicationProxyConnected(t *testing.T) {
 	if err := e.Update(p); err != nil {
 		t.Fatal(err)
 	}
+	authenticator := enrollTestDevice(t, e)
 	h := e.Wrap(http.NotFoundHandler())
 	response := make(chan *httptest.ResponseRecorder, 1)
 	app := signed(t, signer, "GET", "/edgez/http/app/", nil)
@@ -99,7 +127,7 @@ func TestCloudGrantSaveKeepsApplicationProxyConnected(t *testing.T) {
 		t.Fatal("application proxy did not connect")
 	}
 	save := signed(t, signer, "PUT", "/edgez/http/_management",
-		strings.NewReader(fmt.Sprintf(`{"administrator":"owner","revision":%d,"grants":[{"principal":"user:1","permissions":["inspect"]}]}`, e.Policy().Revision)))
+		strings.NewReader(fmt.Sprintf(`{"administrator":"owner","deviceOTP":%q,"revision":%d,"grants":[{"principal":"user:1","permissions":["inspect"]}]}`, otpForTest(t, authenticator), e.Policy().Revision)))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, save)
 	if w.Code != 200 {
@@ -118,5 +146,23 @@ func TestCloudGrantSaveKeepsApplicationProxyConnected(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("application proxy did not complete")
+	}
+}
+
+func TestDeviceAuthenticatorHasIndependentSeedsAndRejectsReplay(t *testing.T) {
+	first, _ := setup(t)
+	second, _ := setup(t)
+	one, two := enrollTestDevice(t, first), enrollTestDevice(t, second)
+	if one.Secret == two.Secret {
+		t.Fatal("two Agents share an Authenticator seed")
+	}
+	code := otpForTest(t, one)
+	w := httptest.NewRecorder()
+	if !first.consumeDeviceOTPLocked(w, code, "test") {
+		t.Fatalf("device rejected its own code: %s", w.Body)
+	}
+	w = httptest.NewRecorder()
+	if first.consumeDeviceOTPLocked(w, code, "test") || w.Code != http.StatusForbidden {
+		t.Fatal("device accepted a previously used code")
 	}
 }

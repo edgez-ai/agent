@@ -6,6 +6,7 @@ import (
 	"slices"
 )
 
+var deviceOTPDigits = regexp.MustCompile(`^[0-9]{6}$`)
 var localLoginCodePattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var appwriteAdministratorPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$`)
 
@@ -19,11 +20,12 @@ func (p Policy) allowsBackground(permission string) bool {
 }
 
 type managementSettings struct {
-	Revision        uint64   `json:"revision"`
-	PauseBackground bool     `json:"pauseBackground"`
-	CanEdit         bool     `json:"canEdit"`
-	CanEditGrants   bool     `json:"canEditGrants"`
-	Grants          *[]Grant `json:"grants,omitempty"`
+	Revision                uint64   `json:"revision"`
+	PauseBackground         bool     `json:"pauseBackground"`
+	CanEdit                 bool     `json:"canEdit"`
+	CanEditGrants           bool     `json:"canEditGrants"`
+	AuthenticatorConfigured bool     `json:"authenticatorConfigured"`
+	Grants                  *[]Grant `json:"grants,omitempty"`
 }
 
 func (e *Engine) cloudManagement(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +59,7 @@ func (e *Engine) cloudManagement(w http.ResponseWriter, r *http.Request) {
 			Grants          *[]Grant `json:"grants"`
 			LocalLoginCode  string   `json:"localLoginCode"`
 			Administrator   string   `json:"administrator"`
+			DeviceOTP       string   `json:"deviceOTP"`
 		}
 		if !decodeSmall(w, r, &update) {
 			return
@@ -65,12 +68,16 @@ func (e *Engine) cloudManagement(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "missing Appwrite administrator", http.StatusBadRequest)
 			return
 		}
+		if !deviceOTPDigits.MatchString(update.DeviceOTP) {
+			http.Error(w, "enter the Authenticator code for this device", http.StatusBadRequest)
+			return
+		}
 		if update.LocalLoginCode != "" {
 			if !localLoginCodePattern.MatchString(update.LocalLoginCode) || update.PauseBackground != nil || update.Grants != nil {
 				http.Error(w, "invalid local sign-in request", http.StatusBadRequest)
 				return
 			}
-			e.approveLocalLogin(w, update.LocalLoginCode, update.Administrator, claims.Actor)
+			e.approveLocalLogin(w, update.LocalLoginCode, update.Administrator, claims.Actor, update.DeviceOTP)
 			return
 		}
 		if (update.PauseBackground == nil) == (update.Grants == nil) {
@@ -90,14 +97,26 @@ func (e *Engine) cloudManagement(w http.ResponseWriter, r *http.Request) {
 		} else {
 			p.PauseBackground = *update.PauseBackground
 		}
-		if err := e.updateAs(p, "appwrite:"+update.Administrator); err != nil {
+		actor := "appwrite:" + update.Administrator
+		e.mu.Lock()
+		verified := e.consumeDeviceOTPLocked(w, update.DeviceOTP, actor)
+		e.mu.Unlock()
+		if !verified {
+			return
+		}
+		if err := e.updateAs(p, actor); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
 		p = e.Policy()
 		canEdit = p.canManageSettings(claims.Actor)
 	}
-	settings := managementSettings{Revision: p.Revision, PauseBackground: p.PauseBackground,
+	configured, err := e.deviceAuthenticatorStatus()
+	if err != nil {
+		http.Error(w, "device authenticator unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	settings := managementSettings{AuthenticatorConfigured: configured, Revision: p.Revision, PauseBackground: p.PauseBackground,
 		CanEdit: canEdit, CanEditGrants: canEdit && p.AllowCloudPolicyEdits}
 	if settings.CanEditGrants {
 		grants := append([]Grant{}, p.Grants...)

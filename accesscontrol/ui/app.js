@@ -81,6 +81,27 @@ function render() {
 }
 async function load() { policy = await (await api('/api/policy')).json(); render(); }
 function run(action) { return async (event) => { if (event) event.preventDefault(); try { await action(); } catch (error) { message(error.message); } }; }
+function clearDeviceEnrollment() {
+  $('authenticator-secret').value = '';
+  $('authenticator-enrollment').hidden = true;
+}
+$('device-authenticator-form').onsubmit = run(async () => {
+  const credential = $('authenticator-recovery-token').value;
+  $('authenticator-recovery-token').value = '';
+  const label = encodeURIComponent($('authenticator-label').value.trim());
+  const response = await fetch('/api/device-authenticator?label=' + label, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + credential }
+  });
+  if (!response.ok) throw new Error(await response.text());
+  const enrollment = await response.json();
+  $('authenticator-secret').value = enrollment.secret;
+  $('authenticator-enrollment').hidden = false;
+});
+$('clear-authenticator-enrollment').onclick = clearDeviceEnrollment;
+$('device-authenticator').ontoggle = () => {
+  if (!$('device-authenticator').open) clearDeviceEnrollment();
+};
 let localSignInTimer;
 $('start-sign-in').onclick = run(async () => {
   clearTimeout(localSignInTimer);

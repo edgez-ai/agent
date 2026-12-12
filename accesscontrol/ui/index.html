@@ -2,13 +2,26 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Edge access</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
 <body><header><div><span class="eyebrow">EDGEZ · LOCAL CONTROL</span><h1>Edge access</h1><p>Decide what the cloud can reach on this device.</p></div><span id="status" class="badge">Locked</span></header>
 <main><section id="login"><h2>Sign in with Appwrite</h2>
-<p>Use your Appwrite organization administrator account and Authenticator code to approve this sign-in from the device's Agent settings in Console.</p>
+<p>Use your Appwrite organization administrator account and this device’s Authenticator code to approve the sign-in in Console.</p>
 <button id="start-sign-in">Get sign-in code</button>
 <div id="local-sign-in" hidden>
 <label>Local sign-in code<input id="local-sign-in-code" readonly></label>
 <button id="copy-sign-in-code" class="secondary">Copy sign-in code</button>
 <p>In Console, open this device under Edge servers, choose Approve local sign-in and paste the code.</p>
-</div></section>
+</div>
+<details id="device-authenticator">
+<summary>Set up this device’s Authenticator</summary>
+<form id="device-authenticator-form">
+<label>Device name<input id="authenticator-label" placeholder="jetson1" maxlength="36" required></label>
+<label>Local recovery token<input id="authenticator-recovery-token" type="password" autocomplete="off" minlength="32" required></label>
+<button>Generate setup key</button>
+</form>
+<div id="authenticator-enrollment" hidden>
+<label>Authenticator setup key<input id="authenticator-secret" readonly autocomplete="off"></label>
+<p>Add a time-based account in your Authenticator. Keep this key private. The Agent displays it only once.</p>
+<button id="clear-authenticator-enrollment" class="secondary">Done</button>
+</div>
+</details></section>
 <div id="settings" hidden>
 <nav><button data-tab="access" class="selected">Cloud access</button><button data-tab="http">HTTP endpoints</button><button data-tab="bindings">Appwrite domains</button><button data-tab="audit">Audit log</button><button data-tab="integrations">ERP pairing</button><button data-tab="lan">LAN HTTPS</button><button id="lock" class="secondary">Lock</button></nav>
 <section id="access"><h2>Cloud connection</h2><label class="check"><input id="remote" type="checkbox">Allow remote access</label><p>Turning this off blocks remote management and HTTP access, and disconnects active sessions.</p><label class="check"><input id="pause-background" type="checkbox">Pause background changes</label><label class="check"><input id="cloud-policy-edits" type="checkbox">Allow cloud administrators to edit Docker access grants</label><label>Console management principal<input id="management-principal" placeholder="user:15"></label><p>This Portainer principal may edit Agent settings without Docker admin access.</p><label>Trusted cloud public key<textarea id="public-key" rows="3" placeholder="Hex-encoded ECDSA public key from your cloud Portainer"></textarea></label><p>Copy this key from the cloud's authenticated <code>/api/endpoints/edgez-access/key</code> endpoint over a trusted connection.</p>

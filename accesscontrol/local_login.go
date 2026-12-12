@@ -74,7 +74,7 @@ func (e *Engine) localLoginFinish(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, map[string]string{"token": token})
 }
 
-func (e *Engine) approveLocalLogin(w http.ResponseWriter, code, administrator, principal string) {
+func (e *Engine) approveLocalLogin(w http.ResponseWriter, code, administrator, principal, otp string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !e.policy.canManageSettings(principal) {
@@ -87,6 +87,9 @@ func (e *Engine) approveLocalLogin(w http.ResponseWriter, code, administrator, p
 		return
 	}
 	login.actor = "appwrite:" + administrator
+	if !e.consumeDeviceOTPLocked(w, otp, login.actor) {
+		return
+	}
 	if err := e.recordLocked(Audit{Actor: login.actor, Action: "local.login.approve", Target: "local-ui", Decision: "allow"}); err != nil {
 		http.Error(w, "audit unavailable", http.StatusServiceUnavailable)
 		return
