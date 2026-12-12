@@ -12,6 +12,8 @@ const modes = ["enforce", "permissive", "sequential", "concurrent", "transform",
 export function OrganizationPluginBindings({ plugins }: { plugins: PluginSummary[] }) {
   const { data, error, isLoading, refetch } = useQuery<ToolPluginBindingListResponse>(path);
   const { data: tools } = useQuery<Tool[]>("/tools?limit=0&include_inactive=true");
+  const { data: editablePlugins } = useQuery<string[]>("/organization-plugin-options");
+  const allowedPlugins = plugins.filter((entry) => editablePlugins?.includes(entry.name));
   const [tool, setTool] = useState("*");
   const [plugin, setPlugin] = useState("");
   const [mode, setMode] = useState("enforce");
@@ -110,7 +112,7 @@ export function OrganizationPluginBindings({ plugins }: { plugins: PluginSummary
           ))}
         </ul>
       )}
-      {(plugins.length > 0 || editing) && (
+      {(allowedPlugins.length > 0 || editing) && (
         <form className="grid gap-3 text-sm sm:grid-cols-2" onSubmit={(event) => void save(event)}>
           <label>Tool
             <select className={inputStyle} value={tool} disabled={editing || busy} onChange={(event) => setTool(event.target.value)}>
@@ -122,8 +124,8 @@ export function OrganizationPluginBindings({ plugins }: { plugins: PluginSummary
           <label>Plugin
             <select className={inputStyle} value={plugin} required disabled={editing || busy} onChange={(event) => setPlugin(event.target.value)}>
               <option value="">Select a plugin</option>
-              {editing && !plugins.some((entry) => entry.name === plugin) && <option>{plugin}</option>}
-              {plugins.map((entry) => <option key={entry.name}>{entry.name}</option>)}
+              {editing && !allowedPlugins.some((entry) => entry.name === plugin) && <option>{plugin}</option>}
+              {allowedPlugins.map((entry) => <option key={entry.name}>{entry.name}</option>)}
             </select>
           </label>
           <label>Mode
