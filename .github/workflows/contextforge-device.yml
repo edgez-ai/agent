@@ -2,7 +2,7 @@ name: Agent with ContextForge
 on:
   workflow_dispatch:
   push:
-    branches: [develop, codex/contextforge-agent, codex/console-agent-management]
+    branches: [develop, codex/contextforge-agent]
   pull_request:
     paths:
       - contextforge/**
@@ -134,7 +134,7 @@ jobs:
                 docker logs --tail 50 edgez-fresh
                 return 1
               fi
-              if docker exec edgez-fresh python3 -c 'import glob, httpx, ssl; cert = glob.glob("/data/console-tls-localhost/ui.crt")[0]; client = httpx.Client(verify=ssl.create_default_context(cafile=cert), trust_env=False); response = client.get("https://localhost:9081/"); response.raise_for_status(); assert "remote-readonly" in response.text; assert client.get("https://localhost:9081/api/policy").status_code == 401; result = client.get("http://127.0.0.1:4446/tools"); assert result.status_code == 401' &&
+              if docker exec edgez-fresh python3 -c 'import glob, httpx, ssl; cert = glob.glob("/data/console-tls-localhost/ui.crt")[0]; client = httpx.Client(verify=ssl.create_default_context(cafile=cert), trust_env=False); response = client.get("https://localhost:9081/"); response.raise_for_status(); assert "start-sign-in" in response.text; assert client.get("https://localhost:9081/api/policy").status_code == 401; result = client.get("http://127.0.0.1:4446/tools"); assert result.status_code == 401' &&
                  docker exec edgez-fresh test -f /data/contextforge/secrets.json &&
                  docker exec edgez-fresh redis-cli ping | grep -Fxq PONG; then
                 return 0
@@ -167,7 +167,7 @@ jobs:
           path: edgez-device-${{ matrix.arch }}.tar.gz*
           compression-level: 0
       - name: Publish the verified all-in-one Agent image
-        if: github.repository == 'edgez-ai/agent' && github.event_name == 'push' && (github.ref == 'refs/heads/codex/contextforge-agent' || github.ref == 'refs/heads/codex/console-agent-management')
+        if: github.repository == 'edgez-ai/agent' && github.event_name == 'push' && github.ref == 'refs/heads/codex/contextforge-agent'
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: |
@@ -180,7 +180,7 @@ jobs:
           docker buildx imagetools inspect "$image" >> "$GITHUB_STEP_SUMMARY"
   publish:
     needs: device
-    if: github.repository == 'edgez-ai/agent' && github.event_name == 'push' && (github.ref == 'refs/heads/codex/contextforge-agent' || github.ref == 'refs/heads/codex/console-agent-management')
+    if: github.repository == 'edgez-ai/agent' && github.event_name == 'push' && github.ref == 'refs/heads/codex/contextforge-agent'
     runs-on: ubuntu-24.04
     permissions:
       packages: write

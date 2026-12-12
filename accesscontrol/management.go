@@ -2,8 +2,12 @@ package accesscontrol
 
 import (
 	"net/http"
+	"regexp"
 	"slices"
 )
+
+var localLoginCodePattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
+var appwriteAdministratorPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$`)
 
 func (p Policy) canManageSettings(actor string) bool {
 	return p.RemoteEnabled && p.ManagementPrincipal != "" && p.ManagementPrincipal == actor
@@ -16,23 +20,19 @@ func (p Policy) allowsBackground(permission string) bool {
 
 type managementSettings struct {
 	Revision        uint64   `json:"revision"`
-	RemoteReadOnly  bool     `json:"remoteReadOnly"`
 	PauseBackground bool     `json:"pauseBackground"`
 	CanEdit         bool     `json:"canEdit"`
 	CanEditGrants   bool     `json:"canEditGrants"`
 	Grants          *[]Grant `json:"grants,omitempty"`
 }
 
-// cloudManagement is reached over the signed Edge tunnel. The editable subset
-// keeps changes to trust and permission delegation on the local port.
 func (e *Engine) cloudManagement(w http.ResponseWriter, r *http.Request) {
 	e.mu.Lock()
 	claims, err := e.authenticateLocked(r)
 	p := e.policy
-	isAdmin := p.canManageSettings(claims.Actor) || p.allows(claims, "admin")
-	canEdit := !p.RemoteReadOnly && isAdmin
-	allowed := err == nil && (p.allows(claims, "inspect") || isAdmin) &&
-		(r.Method == http.MethodGet || (r.Method == http.MethodPut && canEdit))
+	canEdit := p.canManageSettings(claims.Actor)
+	allowed := err == nil && (canEdit || (r.Method == http.MethodGet && p.allows(claims, "inspect"))) &&
+		(r.Method == http.MethodGet || r.Method == http.MethodPut)
 	if !allowed {
 		actor := claims.Actor
 		if err != nil {
@@ -49,22 +49,32 @@ func (e *Engine) cloudManagement(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "remote management denied by local policy", http.StatusForbidden)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == http.MethodPut {
 		var update struct {
 			Revision        uint64   `json:"revision"`
-			RemoteReadOnly  *bool    `json:"remoteReadOnly"`
 			PauseBackground *bool    `json:"pauseBackground"`
 			Grants          *[]Grant `json:"grants"`
+			LocalLoginCode  string   `json:"localLoginCode"`
+			Administrator   string   `json:"administrator"`
 		}
 		if !decodeSmall(w, r, &update) {
 			return
 		}
-		if update.RemoteReadOnly != nil && (!*update.RemoteReadOnly || update.PauseBackground != nil || update.Grants != nil) {
-			http.Error(w, "remote read-only can only be disabled locally", http.StatusForbidden)
+		if !appwriteAdministratorPattern.MatchString(update.Administrator) {
+			http.Error(w, "missing Appwrite administrator", http.StatusBadRequest)
 			return
 		}
-		if update.RemoteReadOnly == nil && update.PauseBackground == nil && update.Grants == nil {
-			http.Error(w, "no settings supplied", http.StatusBadRequest)
+		if update.LocalLoginCode != "" {
+			if !localLoginCodePattern.MatchString(update.LocalLoginCode) || update.PauseBackground != nil || update.Grants != nil {
+				http.Error(w, "invalid local sign-in request", http.StatusBadRequest)
+				return
+			}
+			e.approveLocalLogin(w, update.LocalLoginCode, update.Administrator, claims.Actor)
+			return
+		}
+		if (update.PauseBackground == nil) == (update.Grants == nil) {
+			http.Error(w, "provide one setting to update", http.StatusBadRequest)
 			return
 		}
 		if update.Revision != p.Revision {
@@ -77,27 +87,19 @@ func (e *Engine) cloudManagement(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			p.Grants = *update.Grants
-		}
-		if update.PauseBackground != nil {
+		} else {
 			p.PauseBackground = *update.PauseBackground
 		}
-		if update.RemoteReadOnly != nil {
-			p.RemoteReadOnly = true
-		}
-		if err := e.updateAs(p, "cloud-management:"+claims.Actor); err != nil {
+		if err := e.updateAs(p, "appwrite:"+update.Administrator); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
 		p = e.Policy()
-		isAdmin = p.canManageSettings(claims.Actor) || p.allows(claims, "admin")
-		canEdit = !p.RemoteReadOnly && isAdmin
+		canEdit = p.canManageSettings(claims.Actor)
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	settings := managementSettings{
-		Revision: p.Revision, RemoteReadOnly: p.RemoteReadOnly, PauseBackground: p.PauseBackground,
-		CanEdit: canEdit, CanEditGrants: canEdit && p.AllowCloudPolicyEdits,
-	}
-	if p.AllowCloudPolicyEdits && isAdmin {
+	settings := managementSettings{Revision: p.Revision, PauseBackground: p.PauseBackground,
+		CanEdit: canEdit, CanEditGrants: canEdit && p.AllowCloudPolicyEdits}
+	if settings.CanEditGrants {
 		grants := append([]Grant{}, p.Grants...)
 		settings.Grants = &grants
 	}

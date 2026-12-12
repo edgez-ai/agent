@@ -17,7 +17,16 @@ import (
 // Start is deliberately separate from the tunneled API listener. The admin
 // token is read from a local secret file, never from cloud-controlled headers.
 func Start(dataPath, audience string) (*Engine, error) {
+	policyDir := filepath.Join(dataPath, "edgez-access")
 	tokenFile := os.Getenv("EDGEZ_ACCESS_ADMIN_TOKEN_FILE")
+	cert, key := os.Getenv("EDGEZ_ACCESS_UI_CERT"), os.Getenv("EDGEZ_ACCESS_UI_KEY")
+	if os.Getenv("EDGEZ_ACCESS_AUTO_PROVISION") == "enabled" {
+		var err error
+		tokenFile, cert, key, err = provisionLocalManagement(policyDir, tokenFile, cert, key)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if tokenFile == "" {
 		return nil, errors.New("EDGEZ_ACCESS_ADMIN_TOKEN_FILE is required")
 	}
@@ -25,9 +34,22 @@ func Start(dataPath, audience string) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	e, err := Open(filepath.Join(dataPath, "edgez-access"), audience, strings.TrimSpace(string(b)))
+	e, err := Open(policyDir, audience, strings.TrimSpace(string(b)))
 	if err != nil {
 		return nil, err
+	}
+	if e.policy.Revision == 0 && os.Getenv("EDGEZ_ACCESS_AUTO_PROVISION") == "enabled" {
+		principal, publicKey := os.Getenv("EDGEZ_ACCESS_CLOUD_PRINCIPAL"), os.Getenv("EDGEZ_ACCESS_CLOUD_KEY")
+		if principal != "" || publicKey != "" {
+			if principal == "" || publicKey == "" {
+				e.Close()
+				return nil, errors.New("Cloud enrollment requires both the signing key and management principal")
+			}
+			if err := e.Update(Policy{RemoteEnabled: true, CloudPublicKey: publicKey, ManagementPrincipal: principal}); err != nil {
+				e.Close()
+				return nil, err
+			}
+		}
 	}
 	addr := os.Getenv("EDGEZ_ACCESS_UI_ADDR")
 	if addr == "" {
@@ -38,7 +60,6 @@ func Start(dataPath, audience string) (*Engine, error) {
 		e.Close()
 		return nil, err
 	}
-	cert, key := os.Getenv("EDGEZ_ACCESS_UI_CERT"), os.Getenv("EDGEZ_ACCESS_UI_KEY")
 	if cert != "" || key != "" {
 		if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
 			e.Close()

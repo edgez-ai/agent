@@ -26,13 +26,14 @@ the specific Portainer user used by the Platform controller to grant it settings
 access independently of Docker permissions. To delegate edits to Docker access grants, also enable
 **Allow cloud administrators to edit Docker access grants** locally.
 
-## Settings read-only mode
+## Appwrite authentication
 
-The device or Console can turn on **Remote Agent settings are read-only**.
-Only the local UI can turn it off. This protects Agent settings, grants and
-remote changes to domain approvals. Existing Docker and deployment
-permissions continue to apply. The mode is saved in the Agent policy and
-does not restart the Agent or interrupt the Edge tunnel.
+Agent settings changes in Console require a fresh Appwrite Authenticator code.
+The local port uses the same Appwrite organization administrator. Request a
+sign-in code on the local page, then approve it from the device's Agent settings
+in Console with an Authenticator code. The local browser session expires after
+one hour. The Agent's protected bootstrap token is available to the device
+owner from the host for recovery API calls.
 
 ## Existing devices
 
@@ -44,10 +45,9 @@ before replacing the container. Discard `EDGEZ_CONSOLE_PUBLIC` and
 hostname. Restore the previous container configuration if enrollment or
 local access fails verification.
 
-Verify local TLS and authenticated management on port 9081, read and save a
-setting from Console, then enable read-only and confirm a second remote
-settings write is denied. Confirm Docker and deployment access still matches
-the local grants. Unlock locally. Only then retire the legacy public
+Verify local TLS and authenticated management on port 9081, sign in with Appwrite, and
+check that remote settings writes require an Authenticator code. Confirm Docker
+and deployment access still matches the local grants. Only then retire the legacy public
 management hostnames.
 
 ## Private ContextForge runtime

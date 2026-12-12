@@ -60,3 +60,41 @@ jobs:
         with:
           name: edgez-agent-linux-${{ matrix.arch }}
           path: agent/dist/
+  publish-edgez-agent:
+    needs: build
+    if: github.repository == 'edgez-ai/agent' && github.ref == 'refs/heads/codex/console-agent-management' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          path: agent
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: edgez-agent-linux-*
+      - name: Build, test and publish the standalone Agent
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          image="ghcr.io/edgez-ai/agent:sha-$GITHUB_SHA"
+          for arch in amd64 arm64; do
+            mkdir -p agent/dist
+            install -m 755 edgez-agent-linux-$arch/* agent/dist/
+            docker build --platform linux/$arch --build-arg "GIT_COMMIT=$GITHUB_SHA" \
+              -f agent/build/linux/edgez.Dockerfile -t "$image-$arch" agent
+            test "$(docker image inspect "$image-$arch" --format '{{.Architecture}}')" = "$arch"
+            if [ "$arch" = amd64 ]; then
+              docker run --rm "$image-$arch" --help >/dev/null
+            fi
+            docker push "$image-$arch"
+          done
+          docker buildx imagetools create --tag "$image" "$image-amd64" "$image-arm64"
+          docker buildx imagetools inspect --raw "$image" |
+            jq -e '([.manifests[].platform | .os + "/" + .architecture] | sort) == ["linux/amd64", "linux/arm64"]'
+          docker buildx imagetools inspect "$image" >> "$GITHUB_STEP_SUMMARY"

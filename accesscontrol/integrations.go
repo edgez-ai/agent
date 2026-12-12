@@ -254,7 +254,7 @@ func (e *Engine) integrated(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(context.WithValue(r.Context(), adminActorKey{}, "integration:"+p.ID))
 	if r.Method == "GET" && r.URL.Path == "/api/integration/status" {
 		policy := e.Policy()
-		jsonReply(w, map[string]any{"revision": policy.Revision, "remoteEnabled": policy.RemoteEnabled, "project": p.Project, "canApprove": p.CanApprove && !policy.RemoteReadOnly})
+		jsonReply(w, map[string]any{"revision": policy.Revision, "remoteEnabled": policy.RemoteEnabled, "project": p.Project, "canApprove": p.CanApprove})
 		return
 	}
 	if r.Method == "GET" && r.URL.Path == "/api/integration/bindings" {
@@ -277,10 +277,6 @@ func (e *Engine) integrated(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "POST" && r.URL.Path == "/api/integration/decision" {
-		if e.Policy().RemoteReadOnly {
-			http.Error(w, "remote Agent settings are read-only", 403)
-			return
-		}
 		if !p.CanApprove {
 			http.Error(w, "approval not delegated", 403)
 			return

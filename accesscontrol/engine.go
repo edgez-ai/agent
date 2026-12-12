@@ -55,6 +55,8 @@ type Engine struct {
 	auditSize     int64
 	auditError    error
 	limits        map[string]window
+	localLogins   map[string]localLogin
+	localSessions map[string]localSession
 	adminWindow   window
 	pairWindow    window
 }
@@ -102,7 +104,7 @@ func Open(dir, audience, adminToken string) (*Engine, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	e := &Engine{dir: dir, audience: audience, adminHash: sha256.Sum256([]byte(adminToken)), nonces: map[string]int64{}, active: map[uint64]accessLease{}, connections: map[net.Conn]bool{}, limits: map[string]window{}}
+	e := &Engine{dir: dir, audience: audience, adminHash: sha256.Sum256([]byte(adminToken)), nonces: map[string]int64{}, active: map[uint64]accessLease{}, connections: map[net.Conn]bool{}, limits: map[string]window{}, localLogins: map[string]localLogin{}, localSessions: map[string]localSession{}}
 	b, err := os.ReadFile(filepath.Join(dir, "policy.json"))
 	if err == nil {
 		if err = json.Unmarshal(b, &e.policy); err != nil {
@@ -163,9 +165,6 @@ func (e *Engine) updateAs(p Policy, actor string) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.policy.RemoteReadOnly && strings.HasPrefix(actor, "integration:") {
-		return errors.New("remote management is read-only")
-	}
 	if p.Revision != e.policy.Revision {
 		return errors.New("policy changed; reload before saving")
 	}
@@ -197,7 +196,6 @@ func (e *Engine) updateAs(p Policy, actor string) error {
 	}
 	previous := e.policy
 	previous.Revision = p.Revision
-	previous.RemoteReadOnly = p.RemoteReadOnly
 	previous.PauseBackground = p.PauseBackground
 	previous.AllowCloudPolicyEdits = p.AllowCloudPolicyEdits
 	previous.ManagementPrincipal = p.ManagementPrincipal
@@ -520,10 +518,22 @@ func (e *Engine) AdminHandler() http.Handler {
 			e.integrated(w, r)
 			return
 		}
+		switch r.Method + " " + r.URL.Path {
+		case "POST /api/local-sign-in":
+			e.localLoginStart(w, r)
+			return
+		case "POST /api/local-sign-in/finish":
+			e.localLoginFinish(w, r)
+			return
+		}
 		// No cookie authentication or CORS. Cross-origin forms cannot supply a bearer token.
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		hash := sha256.Sum256([]byte(token))
-		if subtle.ConstantTimeCompare(hash[:], e.adminHash[:]) != 1 {
+		localContext, localSession := e.localSessionContext(r.Context(), token)
+		if localSession {
+			r = r.WithContext(localContext)
+		}
+		if !localSession && subtle.ConstantTimeCompare(hash[:], e.adminHash[:]) != 1 {
 			e.mu.Lock()
 			if time.Since(e.adminWindow.start) >= time.Minute {
 				e.adminWindow = window{start: time.Now()}
@@ -541,6 +551,11 @@ func (e *Engine) AdminHandler() http.Handler {
 			e.lanAdmin(w, r)
 		case r.URL.Path == "/api/integrations":
 			e.integrationOwner(w, r)
+		case r.URL.Path == "/api/session" && r.Method == "DELETE":
+			e.mu.Lock()
+			delete(e.localSessions, secretHash(token))
+			e.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
 		case r.URL.Path == "/api/session" && r.Method == "POST":
 			if err := e.record(Audit{Actor: "local-admin", Action: "local.login", Target: "local-ui", Decision: "allow"}); err != nil {
 				http.Error(w, "audit unavailable", 503)
@@ -562,7 +577,7 @@ func (e *Engine) AdminHandler() http.Handler {
 				http.Error(w, "unexpected policy data", 400)
 				return
 			}
-			if err := e.Update(p); err != nil {
+			if err := e.updateAs(p, adminActor(r)); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}

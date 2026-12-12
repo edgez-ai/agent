@@ -74,17 +74,46 @@ function renderEndpoints() {
 }
 function render() {
   policy.grants ||= []; policy.endpoints ||= []; policy.backgroundPermissions ||= [];
-  $('remote').checked = policy.remoteEnabled; $('remote-readonly').checked = policy.remoteReadOnly; $('pause-background').checked = policy.pauseBackground; $('cloud-policy-edits').checked = policy.allowCloudPolicyEdits; $('management-principal').value = policy.managementPrincipal ?? ''; $('public-key').value = policy.cloudPublicKey;
+  $('remote').checked = policy.remoteEnabled; $('pause-background').checked = policy.pauseBackground; $('cloud-policy-edits').checked = policy.allowCloudPolicyEdits; $('management-principal').value = policy.managementPrincipal ?? ''; $('public-key').value = policy.cloudPublicKey;
   $('status').textContent = policy.remoteEnabled ? 'Remote access enabled' : 'Remote access blocked';
   $('revision').textContent = `Saved revision ${policy.revision}`;
   renderGrants(); renderEndpoints(); $('background').replaceChildren(); checks($('background'), policy.backgroundPermissions, (name, enabled) => toggleValue(policy.backgroundPermissions, name, enabled));
 }
 async function load() { policy = await (await api('/api/policy')).json(); render(); }
 function run(action) { return async (event) => { if (event) event.preventDefault(); try { await action(); } catch (error) { message(error.message); } }; }
-$('login-form').onsubmit = run(async () => { token = $('token').value; await api('/api/session', {method: 'POST'}); await load(); $('token').value = ''; $('login').hidden = true; $('settings').hidden = false; message('Local settings unlocked.'); });
-$('lock').onclick = () => { token = ''; policy = null; $('integration-code').textContent=''; $('lan-token').value=''; $('integration-list').replaceChildren(); $('lan-routes').replaceChildren(); $('settings').hidden = true; $('login').hidden = false; $('audit-content').textContent = ''; $('audit-rows').replaceChildren(); auditText = ''; $('public-key').value = ''; $('grants').replaceChildren(); $('endpoints').replaceChildren(); $('background').replaceChildren(); $('binding-requests').replaceChildren(); $('status').textContent = 'Locked'; message('Settings locked.'); };
+let localSignInTimer;
+$('start-sign-in').onclick = run(async () => {
+  clearTimeout(localSignInTimer);
+  const signIn = await (await api('/api/local-sign-in', {method: 'POST'})).json();
+  $('local-sign-in-code').value = signIn.code;
+  $('local-sign-in').hidden = false;
+  $('start-sign-in').hidden = true;
+  const poll = run(async () => {
+    try {
+      const result = await api('/api/local-sign-in/finish', {method: 'POST', body: JSON.stringify(signIn)});
+      if (result.status === 202) {
+        localSignInTimer = setTimeout(poll, 2000);
+        return;
+      }
+      token = (await result.json()).token;
+      await load();
+      $('local-sign-in-code').value = '';
+      $('local-sign-in').hidden = true;
+      $('start-sign-in').hidden = false;
+      $('login').hidden = true;
+      $('settings').hidden = false;
+      message('Signed in.');
+    } catch (error) {
+      $('local-sign-in').hidden = true;
+      $('start-sign-in').hidden = false;
+      throw error;
+    }
+  });
+  localSignInTimer = setTimeout(poll, 1000);
+});
+$('copy-sign-in-code').onclick = run(async () => navigator.clipboard.writeText($('local-sign-in-code').value));
+$('lock').onclick = () => { void api('/api/session', {method: 'DELETE'}).catch(() => {}); token = ''; policy = null; $('integration-code').textContent=''; $('lan-token').value=''; $('integration-list').replaceChildren(); $('lan-routes').replaceChildren(); $('settings').hidden = true; $('login').hidden = false; $('audit-content').textContent = ''; $('audit-rows').replaceChildren(); auditText = ''; $('public-key').value = ''; $('grants').replaceChildren(); $('endpoints').replaceChildren(); $('background').replaceChildren(); $('binding-requests').replaceChildren(); $('status').textContent = 'Locked'; message('Settings locked.'); };
 $('remote').onchange = () => policy.remoteEnabled = $('remote').checked;
-$('remote-readonly').onchange = () => policy.remoteReadOnly = $('remote-readonly').checked;
 $('pause-background').onchange = () => policy.pauseBackground = $('pause-background').checked;
 $('cloud-policy-edits').onchange = () => policy.allowCloudPolicyEdits = $('cloud-policy-edits').checked;
 $('management-principal').oninput = () => policy.managementPrincipal = $('management-principal').value.trim();

@@ -67,7 +67,6 @@ type Policy struct {
 	Revision              uint64     `json:"revision"`
 	ManagementPrincipal   string     `json:"managementPrincipal"`
 	AllowCloudPolicyEdits bool       `json:"allowCloudPolicyEdits"`
-	RemoteReadOnly        bool       `json:"remoteReadOnly"`
 	PauseBackground       bool       `json:"pauseBackground"`
 	RemoteEnabled         bool       `json:"remoteEnabled"`
 	CloudPublicKey        string     `json:"cloudPublicKey"`

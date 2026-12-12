@@ -34,12 +34,10 @@ replace("engine.go", 'func (e *Engine) updateAs(p Policy, actor string) error {'
 }
 
 func (e *Engine) updateAudited(p Policy, event Audit) error {''')
-replace("engine.go", 'strings.HasPrefix(actor, "integration:")', 'strings.HasPrefix(event.Actor, "integration:")')
 replace("engine.go", 'if err := e.recordLocked(Audit{Actor: actor, Action: "policy.update", Target: "local-policy", Decision: "begin"}); err != nil {',
         'event.Decision = "begin"\n\tif err := e.recordLocked(event); err != nil {')
 replace("engine.go", 'return e.recordLocked(Audit{Actor: actor, Action: "policy.update", Target: "local-policy", Decision: "complete"})',
         'event.Decision = "complete"\n\treturn e.recordLocked(event)')
-replace("engine.go", 'if err := e.Update(p); err != nil {', 'if err := e.updateAs(p, adminActor(r)); err != nil {')
 replace("bindings.go", 'Revision uint64 `json:"revision"`', '''Revision uint64 `json:"revision"`
 		CIDRs *[]string `json:"cidrs"`
 		Reject bool `json:"reject"`''')

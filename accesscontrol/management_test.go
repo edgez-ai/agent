@@ -1,6 +1,7 @@
 package accesscontrol
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,73 +11,52 @@ import (
 	"time"
 )
 
-func TestCloudSettingsReadOnlyKeepsDockerAndBackgroundGrants(t *testing.T) {
+func TestLocalLoginRequiresSignedConsoleApproval(t *testing.T) {
 	e, signer := setup(t)
 	p := e.Policy()
 	p.ManagementPrincipal = "user:1"
-	p.Grants[0].Permissions = append(p.Grants[0].Permissions, "operate")
-	p.BackgroundPermissions = []string{"deploy", "admin"}
 	if err := e.Update(p); err != nil {
 		t.Fatal(err)
 	}
-	SetCurrent(e)
-	lease, finish, err := BackgroundOperation("deploy", "stack:1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer finish(nil)
-	handler := e.Wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	const path = "/edgez/http/_management"
-	request := func(method, path, body string, status int) *httptest.ResponseRecorder {
+	local := func(method, path string, body []byte, token string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, signed(t, signer, method, path, strings.NewReader(body)))
+		r := httptest.NewRequest(method, path, bytes.NewReader(body))
+		r.RemoteAddr = "127.0.0.1:8080"
+		r.Header.Set("Authorization", "Bearer "+token)
+		e.AdminHandler().ServeHTTP(w, r)
 		if w.Code != status {
-			t.Fatalf("%s %s got %d, want %d (%s)", method, path, w.Code, status, w.Body)
+			t.Fatalf("%s %s got %d, want %d", method, path, w.Code, status)
 		}
 		return w
 	}
-	revision := e.Policy().Revision
-	request("PUT", path, fmt.Sprintf(`{"revision":%d,"grants":[]}`, revision), 403)
-	p = e.Policy()
-	p.AllowCloudPolicyEdits = true
-	if err := e.Update(p); err != nil {
+	pair := local("POST", "/api/local-sign-in", nil, "", 200)
+	var proof map[string]string
+	if err := json.Unmarshal(pair.Body.Bytes(), &proof); err != nil {
 		t.Fatal(err)
 	}
-	revision = e.Policy().Revision
-	request("PUT", path, fmt.Sprintf(`{"revision":%d,"remoteReadOnly":false}`, revision), 403)
-	request("PUT", path, fmt.Sprintf(`{"revision":%d,"remoteReadOnly":true}`, revision), 200)
-	if lease.Err() != nil {
-		t.Fatal("locking settings revoked an already approved deployment")
-	}
-	if err := BackgroundAllowed("deploy", "stack:2"); err != nil {
-		t.Fatal(err)
-	}
-	request("POST", "/containers/application/start", "", 204)
-	request("POST", "/edgez/http/_bindings", "{}", 400)
-	request("PUT", path, fmt.Sprintf(`{"revision":%d,"grants":[]}`, revision+1), 403)
-	request("PUT", path, fmt.Sprintf(`{"revision":%d,"pauseBackground":true}`, revision+1), 403)
-	w := request("GET", path, "", 200)
-	var settings managementSettings
-	if err := json.Unmarshal(w.Body.Bytes(), &settings); err != nil || !settings.RemoteReadOnly || settings.CanEdit {
-		t.Fatalf("unexpected settings response %s", w.Body)
-	}
-	p = e.Policy()
-	p.RemoteReadOnly = false
-	body, err := json.Marshal(p)
+	body := pair.Body.Bytes()
+	local("POST", "/api/local-sign-in/finish", body, "", 202)
+	h := e.Wrap(http.NotFoundHandler())
+	approval, err := json.Marshal(map[string]string{"localLoginCode": proof["code"], "administrator": "owner"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	local := httptest.NewRequest("PUT", "/api/policy", strings.NewReader(string(body)))
-	local.RemoteAddr = "127.0.0.1:8080"
-	local.Header.Set("Authorization", "Bearer "+strings.Repeat("s", 48))
-	w = httptest.NewRecorder()
-	e.AdminHandler().ServeHTTP(w, local)
-	if w.Code != 200 || e.Policy().RemoteReadOnly {
-		t.Fatalf("local unlock failed %d (%s)", w.Code, w.Body)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, signed(t, signer, "PUT", "/edgez/http/_management", bytes.NewReader(approval)))
+	if w.Code != 200 {
+		t.Fatalf("signed approval failed: %d", w.Code)
 	}
+	local("POST", "/api/local-sign-in/finish", []byte(`{"code":"`+proof["code"]+`","secret":"invalid"}`), "", 410)
+	session := local("POST", "/api/local-sign-in/finish", body, "", 200)
+	var granted map[string]string
+	if err := json.Unmarshal(session.Body.Bytes(), &granted); err != nil {
+		t.Fatal(err)
+	}
+	local("GET", "/api/policy", nil, granted["token"], 200)
+	local("POST", "/api/local-sign-in/finish", body, "", 410)
+	local("DELETE", "/api/session", nil, granted["token"], 204)
+	local("GET", "/api/policy", nil, granted["token"], 401)
 }
 
 func TestCloudGrantSaveKeepsApplicationProxyConnected(t *testing.T) {
@@ -94,8 +74,8 @@ func TestCloudGrantSaveKeepsApplicationProxyConnected(t *testing.T) {
 	defer upstream.Close()
 	defer close(release)
 	p := e.Policy()
+	p.ManagementPrincipal = "user:1"
 	p.AllowCloudPolicyEdits = true
-	p.Grants[0].Permissions = append(p.Grants[0].Permissions, "admin")
 	p.Endpoints = []Endpoint{{
 		ID: "app", Enabled: true, Upstream: upstream.URL,
 		Principals: []string{"user:1"}, Methods: []string{"GET"},
@@ -119,7 +99,7 @@ func TestCloudGrantSaveKeepsApplicationProxyConnected(t *testing.T) {
 		t.Fatal("application proxy did not connect")
 	}
 	save := signed(t, signer, "PUT", "/edgez/http/_management",
-		strings.NewReader(fmt.Sprintf(`{"revision":%d,"grants":[{"principal":"user:1","permissions":["inspect","admin"]}]}`, e.Policy().Revision)))
+		strings.NewReader(fmt.Sprintf(`{"administrator":"owner","revision":%d,"grants":[{"principal":"user:1","permissions":["inspect"]}]}`, e.Policy().Revision)))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, save)
 	if w.Code != 200 {
