@@ -166,3 +166,50 @@ func TestDeviceAuthenticatorHasIndependentSeedsAndRejectsReplay(t *testing.T) {
 		t.Fatal("device accepted a previously used code")
 	}
 }
+
+func TestConsoleAuthenticatorRequiresFirstCodeBeforeEnrollment(t *testing.T) {
+	e, signer := setup(t)
+	p := e.Policy()
+	p.ManagementPrincipal = "user:1"
+	if err := e.Update(p); err != nil {
+		t.Fatal(err)
+	}
+	h := e.Wrap(http.NotFoundHandler())
+	put := func(body map[string]string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		payload, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, signed(t, signer, "PUT", "/edgez/http/_management", bytes.NewReader(payload)))
+		if w.Code != status {
+			t.Fatalf("got %d, want %d", w.Code, status)
+		}
+		return w
+	}
+	start := map[string]string{"administrator": "owner", "authenticatorSetup": "start", "deviceLabel": "jetson1"}
+	w := put(start, 200)
+	var enrollment map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &enrollment); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(enrollment["uri"], "otpauth://totp/") || enrollment["enrollmentId"] == "" {
+		t.Fatal("invalid Authenticator provisioning response")
+	}
+	if configured, err := e.deviceAuthenticatorStatus(); err != nil || configured {
+		t.Fatal("pending seed activated before first code verification")
+	}
+	code := otpForTest(t, deviceAuthenticator{Secret: e.deviceEnrollment.secret})
+	confirm := map[string]string{"administrator": "outsider", "authenticatorSetup": "confirm", "enrollmentId": enrollment["enrollmentId"], "deviceOTP": code}
+	put(confirm, 400)
+	confirm["administrator"] = "owner"
+	confirm["deviceOTP"] = "invalid"
+	put(confirm, 400)
+	confirm["deviceOTP"] = code
+	put(confirm, 200)
+	if configured, err := e.deviceAuthenticatorStatus(); err != nil || !configured {
+		t.Fatal("verified seed did not become active")
+	}
+	put(start, 409)
+}

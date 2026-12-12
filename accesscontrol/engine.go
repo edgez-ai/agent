@@ -38,28 +38,29 @@ type Audit struct {
 }
 
 type Engine struct {
-	containerMu     sync.Mutex
-	lanMu           sync.Mutex
-	lanServer       *http.Server
-	lanStop         chan struct{}
-	lanClose        sync.Once
-	mu              sync.Mutex
-	dir, audience   string
-	adminHash       [32]byte
-	policy          Policy
-	nonces          map[string]int64
-	active          map[uint64]accessLease
-	connections     map[net.Conn]bool
-	sequence        uint64
-	audit           *os.File
-	auditSize       int64
-	auditError      error
-	limits          map[string]window
-	localLogins     map[string]localLogin
-	localSessions   map[string]localSession
-	deviceOTPWindow window
-	adminWindow     window
-	pairWindow      window
+	containerMu      sync.Mutex
+	lanMu            sync.Mutex
+	lanServer        *http.Server
+	lanStop          chan struct{}
+	lanClose         sync.Once
+	mu               sync.Mutex
+	dir, audience    string
+	adminHash        [32]byte
+	policy           Policy
+	nonces           map[string]int64
+	active           map[uint64]accessLease
+	connections      map[net.Conn]bool
+	sequence         uint64
+	audit            *os.File
+	auditSize        int64
+	auditError       error
+	limits           map[string]window
+	localLogins      map[string]localLogin
+	localSessions    map[string]localSession
+	deviceEnrollment deviceEnrollment
+	deviceOTPWindow  window
+	adminWindow      window
+	pairWindow       window
 }
 
 type accessLease struct {

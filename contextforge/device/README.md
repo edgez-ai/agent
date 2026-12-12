@@ -28,10 +28,11 @@ access independently of Docker permissions. To delegate edits to Docker access g
 
 ## Appwrite authentication
 
-Each device has its own Authenticator setup key. On the local management page,
-open **Set up this device’s Authenticator** and enter the recovery token stored
-in the device's protected Agent data directory. Add the displayed key as a
-time-based account in your Authenticator. The Agent displays the key only once.
+Each device has its own Authenticator setup key. In Console, open the device’s
+**Agent settings**, choose **Set up Authenticator**, and scan the QR code. Enter
+the first six-digit code to activate the Authenticator for that device. The
+pending setup expires after five minutes. The local management page also provides
+recovery enrollment using the device's protected recovery token.
 
 Appwrite authenticates the organization administrator. When saving Agent settings
 or approving local sign-in in Console, enter the Authenticator code for the
