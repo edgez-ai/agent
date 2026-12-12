@@ -76,26 +76,31 @@ def audit_row(row, db=None):
         'actor':conversation['user_id'] if conversation else (row.user_email or row.user_id), 'outcome':outcome, 'duration_ms':duration}
 
 
+def organization_audit_enabled():
+    return os.getenv('EDGEZ_ORGANIZATION_AUDIT_ENABLED', '').lower() == 'true'
+
+
+def audit_permission(*legacy_permissions):
+    def decorate(handler):
+        if not organization_audit_enabled():
+            for permission in reversed(legacy_permissions):
+                handler = require_permission(permission)(handler)
+        return require_permission('servers.read')(handler)
+    return decorate
+
+
 def install(app):
     @app.get('/servers/{server_id}/audit-statistics')
-    @require_permission('servers.read')
-    @require_permission('admin.metrics')
-    @require_permission('audit:read')
+    @audit_permission('admin.metrics', 'audit:read')
     async def server_audit_statistics(server_id: str, request: Request, response: Response,
         days: int = Query(7, ge=1, le=30), limit: int = Query(50, ge=1, le=100),
         before: datetime | None = None, before_id: str | None = Query(None, max_length=64),
         db: Session = Depends(get_db),
         user=Depends(get_current_user_with_permissions)):
         response.headers['Cache-Control'] = 'no-store'
-        from mcpgateway.main import server_service, _enforce_scoped_resource_access
+        await authorize_server(server_id, request, db, user)
         from mcpgateway.auth_context import get_scoped_resource_access_context
-        from mcpgateway.services.server_service import ServerNotFoundError
         email, teams = get_scoped_resource_access_context(request, user)
-        try:
-            await server_service.get_server(db, server_id, user_email=email, token_teams=teams)
-        except ServerNotFoundError:
-            raise HTTPException(404, 'Server not found')
-        _enforce_scoped_resource_access(request, db, user, '/servers/'+server_id)
         if bool(before) != bool(before_id):
             raise HTTPException(422, 'Both cursor fields are required')
         if before:
@@ -127,10 +132,7 @@ def install(app):
             'identity_scope':'gateway', 'statistics_scope':'retained_raw_and_hourly_rollups'}
 
     @app.get('/servers/{server_id}/transactions')
-    @require_permission('servers.read')
-    @require_permission('admin.metrics')
-    @require_permission('audit:read')
-    @require_permission('admin.system_config')
+    @audit_permission('admin.metrics', 'audit:read', 'admin.system_config')
     async def transactions(server_id: str, request: Request, response: Response,
         days: int = Query(1,ge=1,le=7), limit: int = Query(50,ge=1,le=100),
         conversation: str | None = Query(None,pattern='^[a-f0-9]{64}$'),
@@ -170,10 +172,7 @@ def install(app):
             'statistics':aggregate_metrics_combined(db,'server',entity_id=server_id).to_dict()}
 
     @app.get('/servers/{server_id}/conversations')
-    @require_permission('servers.read')
-    @require_permission('admin.metrics')
-    @require_permission('audit:read')
-    @require_permission('admin.system_config')
+    @audit_permission('admin.metrics', 'audit:read', 'admin.system_config')
     async def conversation_list(server_id: str, request: Request, response: Response,
         days: int = Query(1,ge=1,le=7), limit: int = Query(50,ge=1,le=100),
         before: datetime | None = None, before_id: str | None = Query(None,pattern='^[a-f0-9]{64}$'),
@@ -197,10 +196,7 @@ def install(app):
             'next_cursor':cursor,'retention_days':7}
 
     @app.get('/servers/{server_id}/transactions/{trace_id}')
-    @require_permission('servers.read')
-    @require_permission('admin.metrics')
-    @require_permission('audit:read')
-    @require_permission('admin.system_config')
+    @audit_permission('admin.metrics', 'audit:read', 'admin.system_config')
     async def transaction(server_id: str, trace_id: str, request: Request, response: Response,
         db: Session = Depends(get_db),user=Depends(get_current_user_with_permissions)):
         response.headers['Cache-Control']='no-store'
@@ -219,6 +215,12 @@ async def authorize_server(server_id,request,db,user):
     from mcpgateway.auth_context import get_scoped_resource_access_context
     from mcpgateway.services.server_service import ServerNotFoundError
     email,teams=get_scoped_resource_access_context(request,user)
+    if organization_audit_enabled():
+        # A team-scoped credential is mandatory. Upstream visibility also permits
+        # reading public servers, so check the server's actual owning team here.
+        server = db.get(Server, server_id)
+        if not teams or len(teams) != 1 or server is None or server.team_id != teams[0] or server.visibility not in ('team', 'public'):
+            raise HTTPException(404, 'Server not found')
     try:await server_service.get_server(db,server_id,user_email=email,token_teams=teams)
     except ServerNotFoundError:raise HTTPException(404,'Server not found')
     _enforce_scoped_resource_access(request,db,user,'/servers/'+server_id)

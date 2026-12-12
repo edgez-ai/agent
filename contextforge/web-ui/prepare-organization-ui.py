@@ -257,6 +257,33 @@ replace("src/pages/Plugins.tsx", '      <PluginsPageLayout>\n        <div role="
         '        {hasPermission("tools.manage_plugins") && <OrganizationPluginBindings plugins={allPlugins} />}\n'
         '        <div role="status"')
 
+for component in (
+    "src/pages/Audit.tsx",
+    "src/components/audit/ConversationList.tsx",
+    "src/components/audit/TraceWaterfall.tsx",
+):
+    destination = root / component
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(Path(__file__).with_name("overlay") / component, destination)
+
+replace("src/App.tsx", 'const Gateways = lazyNamed',
+        'const Audit = lazyNamed(() => import("./pages/Audit"), "Audit");\nconst Gateways = lazyNamed')
+replace("src/App.tsx", '  { path: "/app/gateways", component: Gateways },',
+        '  { path: "/app/gateways", component: Gateways },\n  { path: "/app/audit", component: Audit },')
+replace("src/components/layout/Sidebar.tsx", '  Blocks,', '  Activity,\n  Blocks,')
+replace("src/components/layout/Sidebar.tsx",
+        '  { labelKey: "navigation.virtualServers", path: "/app/gateways", icon: Server },',
+        '  { labelKey: "navigation.virtualServers", path: "/app/gateways", icon: Server },\n'
+        '  { labelKey: "navigation.audit", path: "/app/audit", icon: Activity },')
+replace("src/components/layout/Sidebar.tsx", '(!permissionsLoading && hasPermission("plugins.read"))))',
+        '(!permissionsLoading && hasPermission("plugins.read"))) && '
+        '(item.path !== "/app/audit" || (!permissionsLoading && hasPermission("audit.read"))))')
+for locale, label in (("en-US", "Audit"), ("es-ES", "Auditoría"), ("pt-BR", "Auditoria")):
+    messages_path = root / f"src/i18n/locales/{locale}/navigation.json"
+    messages = json.loads(messages_path.read_text())
+    messages["navigation.audit"] = label
+    messages_path.write_text(json.dumps(messages, indent=2, ensure_ascii=False) + "\n")
+
 auth = root / "src/auth/AuthContext.tsx"
 source = auth.read_text()
 start = source.index("if (data.authenticated && data.user)")

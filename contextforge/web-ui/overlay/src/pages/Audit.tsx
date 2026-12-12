@@ -29,11 +29,54 @@ function auditURL(server: string, trace?: string, conversation?: string, convers
   if (conversations) query.set("view", "conversations");
   return `/app/audit?${query}`;
 }
+type GatewayRequest = {
+  time: string;
+  project: string;
+  operation: string;
+  status: number;
+  durationMs: number;
+};
+
 export function Audit() {
+  const [view, setView] = useState<"mcp" | "api">("mcp");
   return <main className="space-y-6 p-6 lg:p-8">
     <h1 className="text-2xl font-semibold">Audit</h1>
-    <McpAudit />
+    <div className="flex flex-wrap gap-2" aria-label="Audit traffic">
+      <Button variant={view === "mcp" ? "default" : "outline"} aria-pressed={view === "mcp"} onClick={() => setView("mcp")}>AI and MCP</Button>
+      <Button variant={view === "api" ? "default" : "outline"} aria-pressed={view === "api"} onClick={() => setView("api")}>API</Button>
+    </div>
+    {view === "mcp" ? <McpAudit /> : <GatewayAudit />}
   </main>;
+}
+
+function GatewayAudit() {
+  const [requests, setRequests] = useState<GatewayRequest[] | null>(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    api.get<{ requests: GatewayRequest[] }>("/gateway-audit", undefined, controller.signal).then(result => {
+      if (!controller.signal.aborted) setRequests(result.requests);
+    }).catch(() => {
+      if (!controller.signal.aborted) setError(true);
+    });
+    return () => controller.abort();
+  }, []);
+  return <section className="space-y-3" aria-label="API gateway audit">
+    {error ? <p role="alert">Could not load API audit records.</p> :
+      requests === null ? <p role="status">Loading API requests…</p> :
+      requests.length === 0 ? <p>No API requests have been recorded for this organization.</p> :
+      <div className="overflow-auto rounded-lg border">
+        <table className="w-full text-left text-sm">
+          <thead><tr>{["Time", "Project", "Operation", "Status", "Duration"].map(label =>
+            <th scope="col" className="p-2" key={label}>{label}</th>)}</tr></thead>
+          <tbody>{requests.map((row, index) => <tr key={`${row.time}-${index}`} className="border-t">
+            <td className="p-2">{time(row.time)}</td><td className="p-2">{row.project}</td>
+            <td className="p-2"><code>{row.operation}</code></td><td className="p-2">{row.status}</td>
+            <td className="p-2">{row.durationMs} ms</td>
+          </tr>)}</tbody>
+        </table>
+      </div>}
+  </section>;
 }
 
 export function McpAudit() {
