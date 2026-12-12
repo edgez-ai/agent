@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"reflect"
 	"regexp"
 	"slices"
 )
@@ -178,15 +177,9 @@ func (e *Engine) cloudManagement(w http.ResponseWriter, r *http.Request) {
 					http.Error(w, "cloud proxy editing is unavailable", http.StatusForbidden)
 					return
 				}
-				existing := make(map[string]Endpoint, len(p.Endpoints))
-				for _, endpoint := range p.Endpoints {
-					existing[endpoint.ID] = endpoint
-				}
 				for _, endpoint := range *update.ProxyEndpoints {
-					// Cloud cannot introduce a direct host destination. Existing
-					// host routes can be retained or removed during migration.
-					if endpoint.Binding != nil || endpoint.Container == nil && !reflect.DeepEqual(existing[endpoint.ID], endpoint) {
-						http.Error(w, "use a Compose service for new or edited proxy endpoints", http.StatusBadRequest)
+					if endpoint.Binding != nil {
+						http.Error(w, "approve Appwrite domain bindings separately", http.StatusBadRequest)
 						return
 					}
 				}
