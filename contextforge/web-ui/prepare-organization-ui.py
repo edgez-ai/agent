@@ -206,6 +206,29 @@ replace("src/pages/Servers.tsx", '''          {servers.length > 0 ? (''', '''   
           )}
           {servers.length > 0 ? (''')
 
+for page, kind, permission, add_card in (
+    ("Tools", "tools", "canCreateTool", "<AddToolsCard"),
+    ("Resources", "resources", "canCreateResource", "<AddResourcesCard"),
+    ("Prompts", "prompts", "canCreatePrompt", "<AddPromptsCard"),
+):
+    filename = f"src/pages/{page}.tsx"
+    path = root / filename
+    source = path.read_text()
+    position = source.index("{" + permission + " &&", source.index("return (", source.index("const " + permission)))
+    if add_card not in source[position:position + 160]:
+        raise SystemExit(f"Review upstream changes in {filename}: expected the add card")
+    newline = source.rfind("\n", 0, position) + 1
+    indent = source[newline:position]
+    empty = f'''{{!error && groups.length === 0 && !{permission} && (
+  <p className="col-span-full rounded-lg border border-border p-6 text-sm text-muted-foreground">
+    {{intl.formatMessage({{
+      id: "appwrite.{kind}.empty",
+      defaultMessage: "No {kind} are registered in this organization’s ContextForge catalog.",
+    }})}}
+  </p>
+)}}'''
+    path.write_text(source[:newline] + "".join(indent + line + "\n" for line in empty.splitlines()) + source[newline:])
+
 auth = root / "src/auth/AuthContext.tsx"
 source = auth.read_text()
 start = source.index("if (data.authenticated && data.user)")
