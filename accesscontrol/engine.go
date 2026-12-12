@@ -38,6 +38,7 @@ type Audit struct {
 }
 
 type Engine struct {
+	cloudOnly        bool
 	containerMu      sync.Mutex
 	lanMu            sync.Mutex
 	lanServer        *http.Server
@@ -64,8 +65,8 @@ type Engine struct {
 }
 
 type accessLease struct {
-	cancel      context.CancelFunc
-	application bool
+	cancel   context.CancelFunc
+	endpoint string
 }
 
 type window struct {
@@ -203,21 +204,31 @@ func (e *Engine) updateAs(p Policy, actor string) error {
 	previous.ManagementPrincipal = p.ManagementPrincipal
 	e.policy = p
 	if !reflect.DeepEqual(previous, p) {
-		// Docker grants do not authorize application traffic. Keep those
-		// streams alive while revoking leases for changed management grants.
-		previous.Grants = p.Grants
-		applicationPolicyChanged := !reflect.DeepEqual(previous, p)
+		dockerChanged := !reflect.DeepEqual(previous.Grants, p.Grants) ||
+			!reflect.DeepEqual(previous.BackgroundPermissions, p.BackgroundPermissions)
+		trustChanged := previous.RemoteEnabled != p.RemoteEnabled || previous.CloudPublicKey != p.CloudPublicKey
+		endpoints := make(map[string]Endpoint, len(p.Endpoints))
+		for _, endpoint := range p.Endpoints {
+			endpoints[endpoint.ID] = endpoint
+		}
+		changed := make(map[string]bool)
+		for _, endpoint := range previous.Endpoints {
+			if !reflect.DeepEqual(endpoint, endpoints[endpoint.ID]) {
+				changed[endpoint.ID] = true
+				delete(e.limits, endpoint.ID)
+			}
+		}
 		for _, lease := range e.active {
-			if applicationPolicyChanged || !lease.application {
+			if trustChanged || changed[lease.endpoint] || lease.endpoint == "" && dockerChanged {
 				lease.cancel()
 			}
 		}
 		for conn, application := range e.connections {
-			if applicationPolicyChanged || !application {
+			if trustChanged || !application && dockerChanged {
 				conn.Close()
 			}
 		}
-		if applicationPolicyChanged {
+		if trustChanged {
 			e.limits = map[string]window{}
 		}
 	}
@@ -385,7 +396,11 @@ func (e *Engine) Wrap(next http.Handler) http.Handler {
 			ctx, cancel = context.WithTimeout(r.Context(), timeout)
 			e.sequence++
 			id = e.sequence
-			e.active[id] = accessLease{cancel: cancel, application: isHTTP}
+			lease := accessLease{cancel: cancel}
+			if endpoint != nil {
+				lease.endpoint = endpoint.ID
+			}
+			e.active[id] = lease
 		}
 		e.mu.Unlock()
 		if auditErr != nil {

@@ -37,6 +37,54 @@ func otpForTest(t *testing.T, state deviceAuthenticator) string {
 	return deviceOTP(seed, time.Now().Unix()/30)
 }
 
+func TestCloudOnlyDomainDecisionRequiresDeviceOTP(t *testing.T) {
+	e, signer := setup(t)
+	e.cloudOnly = true
+	policy := e.Policy()
+	policy.ManagementPrincipal = "user:1"
+	if err := e.Update(policy); err != nil {
+		t.Fatal(err)
+	}
+	const domain = "example.edge.example.com"
+	binding := Binding{
+		ID: "binding_123", Domain: domain, BasePath: "/", Public: true, Project: "project", Workload: "web",
+		Endpoint: Endpoint{
+			ID: "binding_123", Enabled: true, Container: &ContainerTarget{Project: "project", Service: "web", Port: 8080},
+			Binding: &BindingIdentity{Domain: domain, BasePath: "/", Public: true}, Principals: []string{"user:1"},
+			Methods: []string{"GET"}, AllowPaths: []string{"/"}, RequireHTTPS: true,
+			RatePerMinute: 60, MaxBodyBytes: 1024, TimeoutSeconds: 30,
+		},
+	}
+	if err := e.saveBindingsLocked([]Binding{binding}); err != nil {
+		t.Fatal(err)
+	}
+	authenticator := enrollTestDevice(t, e)
+	h := e.Wrap(http.NotFoundHandler())
+	send := func(approve bool, otp string) int {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{
+			"revision": e.Policy().Revision, "administrator": "owner", "deviceOTP": otp,
+			"bindingDecision": map[string]any{"id": binding.ID, "approve": approve},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, signed(t, signer, "PUT", "/edgez/http/_management", bytes.NewReader(body)))
+		return w.Code
+	}
+	if got := send(true, ""); got != http.StatusBadRequest || len(e.Policy().Endpoints) != 0 {
+		t.Fatalf("approval without OTP changed policy: %d", got)
+	}
+	code := otpForTest(t, authenticator)
+	if got := send(true, code); got != http.StatusOK || len(e.Policy().Endpoints) != 1 {
+		t.Fatalf("signed approval with device OTP failed: %d", got)
+	}
+	if got := send(false, code); got < 400 || len(e.Policy().Endpoints) != 1 {
+		t.Fatalf("replayed OTP changed policy: %d", got)
+	}
+}
+
 func TestLocalLoginRequiresSignedConsoleApproval(t *testing.T) {
 	e, signer := setup(t)
 	p := e.Policy()

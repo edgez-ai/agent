@@ -411,7 +411,7 @@ func (e *Engine) serveLAN(w http.ResponseWriter, r *http.Request) {
 	if allowed && auditErr == nil {
 		ctx, cancel = context.WithTimeout(r.Context(), time.Duration(ep.TimeoutSeconds)*time.Second)
 		id = e.sequence
-		e.active[id] = accessLease{cancel: cancel, application: true}
+		e.active[id] = accessLease{cancel: cancel, endpoint: ep.ID}
 	}
 	e.mu.Unlock()
 	if auditErr != nil {

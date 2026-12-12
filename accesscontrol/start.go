@@ -2,6 +2,7 @@ package accesscontrol
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -18,6 +19,9 @@ import (
 // token is read from a local secret file, never from cloud-controlled headers.
 func Start(dataPath, audience string) (*Engine, error) {
 	policyDir := filepath.Join(dataPath, "edgez-access")
+	if os.Getenv("EDGEZ_ACCESS_CLOUD_ONLY") == "enabled" {
+		return startCloudOnly(policyDir, audience)
+	}
 	tokenFile := os.Getenv("EDGEZ_ACCESS_ADMIN_TOKEN_FILE")
 	cert, key := os.Getenv("EDGEZ_ACCESS_UI_CERT"), os.Getenv("EDGEZ_ACCESS_UI_KEY")
 	if os.Getenv("EDGEZ_ACCESS_AUTO_PROVISION") == "enabled" {
@@ -104,6 +108,39 @@ func Start(dataPath, audience string) (*Engine, error) {
 		}
 	}()
 	return e, nil
+}
+
+func startCloudOnly(policyDir, audience string) (*Engine, error) {
+	principal := os.Getenv("EDGEZ_ACCESS_CLOUD_PRINCIPAL")
+	key := os.Getenv("EDGEZ_ACCESS_CLOUD_KEY")
+	if principal == "" || key == "" {
+		return nil, errors.New("cloud-only management requires a signing key and management principal")
+	}
+	engine, err := Open(policyDir, audience, rand.Text()+rand.Text())
+	if err != nil {
+		return nil, err
+	}
+	policy := engine.Policy()
+	if policy.CloudPublicKey != "" && policy.CloudPublicKey != key {
+		_ = engine.Close()
+		return nil, errors.New("cloud-only signing key differs from the persisted policy")
+	}
+	if policy.CloudPublicKey == "" || policy.ManagementPrincipal != principal || !policy.RemoteEnabled {
+		policy.CloudPublicKey = key
+		policy.ManagementPrincipal = principal
+		policy.RemoteEnabled = true
+		if err := engine.Update(policy); err != nil {
+			_ = engine.Close()
+			return nil, err
+		}
+	}
+	engine.cloudOnly = true
+	if err := engine.startLAN(); err != nil {
+		_ = engine.Close()
+		return nil, err
+	}
+	SetCurrent(engine)
+	return engine, nil
 }
 
 func Wrap(next http.Handler) http.Handler {
