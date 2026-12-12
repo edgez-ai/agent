@@ -96,5 +96,5 @@ jobs:
           done
           docker buildx imagetools create --tag "$image" "$image-amd64" "$image-arm64"
           docker buildx imagetools inspect --raw "$image" |
-            jq -e '([.manifests[].platform | .os + "/" + .architecture] | sort) == ["linux/amd64", "linux/arm64"]'
+            jq -e '([.manifests[] | select(.annotations["vnd.docker.reference.type"] != "attestation-manifest") | .platform | .os + "/" + .architecture] | sort) == ["linux/amd64", "linux/arm64"]'
           docker buildx imagetools inspect "$image" >> "$GITHUB_STEP_SUMMARY"
