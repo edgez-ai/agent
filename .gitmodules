@@ -1,3 +1,6 @@
 [submodule "contextforge-upstream"]
 	path = contextforge/upstream
 	url = https://github.com/edgez-ai/mcp-context-forge.git
+[submodule "contextforge-web-ui-upstream"]
+	path = contextforge/web-ui/upstream-ui
+	url = https://github.com/contextforge-org/contextforge-web-ui.git
