@@ -288,7 +288,7 @@ endpoint = root / "src/components/gateways/utils.ts"
 source = endpoint.read_text()
 start = source.index("// Prefers the gateway-supplied")
 end = source.index("export function getTagDisplay", start)
-endpoint.write_text(source[:start] + '''export function getVirtualServerEndpoint(server: Pick<VirtualServer, "id">) {
+endpoint.write_text(source[:start] + '''export function getVirtualServerEndpoint(server: Pick<VirtualServer, "id" | "url">) {
   const path = `/v1/contextforge/servers/${encodeURIComponent(server.id)}/mcp`;
   return typeof window === "undefined" ? path : window.location.origin + path;
 }
