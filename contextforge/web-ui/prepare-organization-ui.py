@@ -34,6 +34,10 @@ def replace(filename, old, new="", count=1):
 const match = window.location.pathname.match(/^__MOUNT__\/organizations\/([A-Za-z0-9][A-Za-z0-9._-]{0,35})(?=\/|$)/);
 if (!match) throw new Error("Open ContextForge from an Appwrite organization.");
 export const organizationMount = match[0];
+export function apiPath(path: string) {
+  if (!path.startsWith("/") || path.startsWith("//")) throw new Error("Invalid ContextForge API path.");
+  return `/v1/teams/${encodeURIComponent(match![1])}/contextforge/ui${path}`;
+}
 
 export function uiPath(path: string) {
   if (!path.startsWith("/") || path.startsWith("//")) throw new Error("Invalid ContextForge path.");
@@ -47,7 +51,7 @@ export function logicalPath(path: string) {
 replace("vite.config.ts", '  base: "/",', f'  base: "{args.mount_prefix}/",')
 for filename, imports in [
     ("src/router/index.tsx", "uiPath, logicalPath"),
-    ("src/api/client.ts", "uiPath, logicalPath"),
+    ("src/api/client.ts", "apiPath, uiPath, logicalPath"),
     ("src/auth/AuthContext.tsx", "uiPath"),
     ("src/api/servers.ts", "uiPath"),
 ]:
@@ -59,7 +63,7 @@ replace("src/router/index.tsx", "window.location.pathname + window.location.sear
 for method in ("replaceState", "pushState"):
     replace("src/router/index.tsx", f'window.history.{method}(null, "", safe);',
             f'window.history.{method}(null, "", uiPath(safe));')
-replace("src/api/client.ts", "new URL(path, window.location.origin)", "new URL(uiPath(path), window.location.origin)")
+replace("src/api/client.ts", "new URL(path, window.location.origin)", "new URL(apiPath(path), window.location.origin)")
 replace("src/api/client.ts", "window.location.pathname + window.location.search",
         "logicalPath(window.location.pathname) + window.location.search")
 replace("src/api/client.ts", "window.location.replace(target);", "window.location.replace(uiPath(target));")
@@ -100,6 +104,11 @@ for route, page in (
     replace("src/App.tsx", f'  {{ path: "/app/{route}", component: {page} }},\n')
 replace("src/App.tsx", '  { path: "/app/login", component: Login },',
         '  { path: "/app/login", component: OpenFromConsole },')
+
+replace("src/api/client.ts", '    "X-Requested-With": "XMLHttpRequest",',
+        '    "X-Requested-With": "XMLHttpRequest",\n    "X-Appwrite-Project": "console",')
+replace("src/App.tsx", 'const CreateServer = lazyNamed(() => import("./pages/CreateServer"), "CreateServer");\n')
+replace("src/App.tsx", '  { path: "/app/gateways/create-server", component: CreateServer },\n')
 
 app = root / "src/App.tsx"
 source = app.read_text()
@@ -160,18 +169,22 @@ replace("src/components/layout/HeaderProfileMenu.tsx", 'import { useRouter } fro
 replace("src/components/layout/HeaderProfileMenu.tsx", "const { user, logout } = useAuth();\n  const { navigate } = useRouter();",
         "const { user } = useAuth();")
 
-quick = root / "src/components/layout/HeaderQuickNav.tsx"
-source = quick.read_text()
-start = source.index("  const isPlatformAdmin")
-end = source.index("\n  );", start) + len("\n  );")
-source = source[:start] + "  const searchEntityTypes = BASE_SEARCH_ENTITY_TYPES;" + source[end:]
-quick.write_text(source)
-replace("src/components/layout/HeaderQuickNav.tsx", "const { selectedTeamId, user }", "const { selectedTeamId }")
-for kind in ("agents", "teams", "catalog"):
-    replace("src/components/layout/HeaderQuickNav.tsx", f'  "{kind}",\n')
-replace("src/components/layout/HeaderQuickNav.tsx",
-        "setGroups(Array.isArray(payload.groups) ? payload.groups : []);",
-        "setGroups(Array.isArray(payload.groups) ? payload.groups.filter((group) => searchEntityTypes.includes(group.entity_type)) : []);")
+header = root / "src/components/layout/Header.tsx"
+source = header.read_text()
+start = source.index("interface VersionResponse")
+end = source.index("  return (", start)
+source = source[:start] + "export function Header() {\n" + source[end:]
+start = source.index("        <HoverCard")
+end = source.index("        <a", start)
+header.write_text(source[:start] + source[end:])
+for imports in (
+    'import { useQuery } from "../../hooks/useQuery";\n',
+    'import { HoverCard, HoverCardContent, HoverCardTrigger } from "../ui/hover-card";\n',
+    'import { Typography } from "../ui/typography";\n',
+    'import { HeaderQuickNav } from "./HeaderQuickNav";\n',
+):
+    replace("src/components/layout/Header.tsx", imports)
+replace("src/components/layout/Header.tsx", "        <HeaderQuickNav />\n")
 
 auth = root / "src/auth/AuthContext.tsx"
 source = auth.read_text()
