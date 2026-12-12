@@ -73,8 +73,8 @@ func Start(dataPath, audience string) (*Engine, error) {
 			// A dead local management UI must not leave cloud management enabled.
 			e.mu.Lock()
 			e.policy.RemoteEnabled = false
-			for _, cancel := range e.active {
-				cancel()
+			for _, lease := range e.active {
+				lease.cancel()
 			}
 			for conn := range e.connections {
 				conn.Close()
@@ -114,7 +114,7 @@ func BackgroundOperation(permission, target string) (context.Context, func(error
 		return nil, nil, errors.New("denied by local edge access policy")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	e.active[id] = cancel
+	e.active[id] = accessLease{cancel: cancel}
 	return ctx, func(err error) {
 		cancel()
 		e.mu.Lock()

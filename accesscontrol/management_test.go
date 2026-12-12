@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCloudSettingsReadOnlyKeepsDockerAndBackgroundGrants(t *testing.T) {
@@ -74,5 +75,67 @@ func TestCloudSettingsReadOnlyKeepsDockerAndBackgroundGrants(t *testing.T) {
 	e.AdminHandler().ServeHTTP(w, local)
 	if w.Code != 200 || e.Policy().RemoteReadOnly {
 		t.Fatalf("local unlock failed %d (%s)", w.Code, w.Body)
+	}
+}
+
+func TestCloudGrantSaveKeepsApplicationProxyConnected(t *testing.T) {
+	e, signer := setup(t)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-release:
+			_, _ = w.Write([]byte("still connected"))
+		case <-r.Context().Done():
+		}
+	}))
+	defer upstream.Close()
+	defer close(release)
+	p := e.Policy()
+	p.AllowCloudPolicyEdits = true
+	p.Grants[0].Permissions = append(p.Grants[0].Permissions, "admin")
+	p.Endpoints = []Endpoint{{
+		ID: "app", Enabled: true, Upstream: upstream.URL,
+		Principals: []string{"user:1"}, Methods: []string{"GET"},
+		AllowPaths: []string{"/"}, RequireHTTPS: true, RatePerMinute: 60,
+		MaxBodyBytes: 1024, TimeoutSeconds: 30,
+	}}
+	if err := e.Update(p); err != nil {
+		t.Fatal(err)
+	}
+	h := e.Wrap(http.NotFoundHandler())
+	response := make(chan *httptest.ResponseRecorder, 1)
+	app := signed(t, signer, "GET", "/edgez/http/app/", nil)
+	go func() {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, app)
+		response <- w
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("application proxy did not connect")
+	}
+	save := signed(t, signer, "PUT", "/edgez/http/_management",
+		strings.NewReader(fmt.Sprintf(`{"revision":%d,"grants":[{"principal":"user:1","permissions":["inspect","admin"]}]}`, e.Policy().Revision)))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, save)
+	if w.Code != 200 {
+		t.Fatalf("grant update failed: %d %s", w.Code, w.Body)
+	}
+	select {
+	case result := <-response:
+		t.Fatalf("grant save disconnected the proxy: %d %s", result.Code, result.Body)
+	default:
+	}
+	release <- struct{}{}
+	select {
+	case result := <-response:
+		if result.Code != 200 || result.Body.String() != "still connected" {
+			t.Fatalf("application proxy returned %d %s", result.Code, result.Body)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("application proxy did not complete")
 	}
 }

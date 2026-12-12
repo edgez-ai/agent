@@ -411,7 +411,7 @@ func (e *Engine) serveLAN(w http.ResponseWriter, r *http.Request) {
 	if allowed && auditErr == nil {
 		ctx, cancel = context.WithTimeout(r.Context(), time.Duration(ep.TimeoutSeconds)*time.Second)
 		id = e.sequence
-		e.active[id] = cancel
+		e.active[id] = accessLease{cancel: cancel, application: true}
 	}
 	e.mu.Unlock()
 	if auditErr != nil {
@@ -425,7 +425,7 @@ func (e *Engine) serveLAN(w http.ResponseWriter, r *http.Request) {
 	defer func() { cancel(); e.mu.Lock(); delete(e.active, id); e.mu.Unlock() }()
 	r = r.WithContext(context.WithValue(ctx, localLANKey{}, true))
 	r.Body = http.MaxBytesReader(w, r.Body, ep.MaxBodyBytes)
-	rw := &auditWriter{ResponseWriter: w, engine: e, ctx: ctx}
+	rw := &auditWriter{ResponseWriter: w, engine: e, ctx: ctx, application: true}
 	e.proxyHTTP(rw, r, ep, r.URL.Path, claims)
 	a.Decision = "complete"
 	a.Status = rw.status

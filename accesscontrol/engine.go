@@ -48,7 +48,7 @@ type Engine struct {
 	adminHash     [32]byte
 	policy        Policy
 	nonces        map[string]int64
-	active        map[uint64]context.CancelFunc
+	active        map[uint64]accessLease
 	connections   map[net.Conn]bool
 	sequence      uint64
 	audit         *os.File
@@ -57,6 +57,11 @@ type Engine struct {
 	limits        map[string]window
 	adminWindow   window
 	pairWindow    window
+}
+
+type accessLease struct {
+	cancel      context.CancelFunc
+	application bool
 }
 
 type window struct {
@@ -97,7 +102,7 @@ func Open(dir, audience, adminToken string) (*Engine, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	e := &Engine{dir: dir, audience: audience, adminHash: sha256.Sum256([]byte(adminToken)), nonces: map[string]int64{}, active: map[uint64]context.CancelFunc{}, connections: map[net.Conn]bool{}, limits: map[string]window{}}
+	e := &Engine{dir: dir, audience: audience, adminHash: sha256.Sum256([]byte(adminToken)), nonces: map[string]int64{}, active: map[uint64]accessLease{}, connections: map[net.Conn]bool{}, limits: map[string]window{}}
 	b, err := os.ReadFile(filepath.Join(dir, "policy.json"))
 	if err == nil {
 		if err = json.Unmarshal(b, &e.policy); err != nil {
@@ -133,8 +138,8 @@ func (e *Engine) Close() error {
 	})
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for _, cancel := range e.active {
-		cancel()
+	for _, lease := range e.active {
+		lease.cancel()
 	}
 	for conn := range e.connections {
 		conn.Close()
@@ -197,13 +202,23 @@ func (e *Engine) updateAs(p Policy, actor string) error {
 	previous.AllowCloudPolicyEdits = p.AllowCloudPolicyEdits
 	e.policy = p
 	if !reflect.DeepEqual(previous, p) {
-		for _, cancel := range e.active {
-			cancel()
+		// Docker grants do not authorize application traffic. Keep those
+		// streams alive while revoking leases for changed management grants.
+		previous.Grants = p.Grants
+		applicationPolicyChanged := !reflect.DeepEqual(previous, p)
+		for _, lease := range e.active {
+			if applicationPolicyChanged || !lease.application {
+				lease.cancel()
+			}
 		}
-		for conn := range e.connections {
-			conn.Close()
+		for conn, application := range e.connections {
+			if applicationPolicyChanged || !application {
+				conn.Close()
+			}
 		}
-		e.limits = map[string]window{}
+		if applicationPolicyChanged {
+			e.limits = map[string]window{}
+		}
 	}
 	return e.recordLocked(Audit{Actor: actor, Action: "policy.update", Target: "local-policy", Decision: "complete"})
 }
@@ -369,7 +384,7 @@ func (e *Engine) Wrap(next http.Handler) http.Handler {
 			ctx, cancel = context.WithTimeout(r.Context(), timeout)
 			e.sequence++
 			id = e.sequence
-			e.active[id] = cancel
+			e.active[id] = accessLease{cancel: cancel, application: isHTTP}
 		}
 		e.mu.Unlock()
 		if auditErr != nil {
@@ -381,7 +396,7 @@ func (e *Engine) Wrap(next http.Handler) http.Handler {
 			return
 		}
 		defer func() { cancel(); e.mu.Lock(); delete(e.active, id); e.mu.Unlock() }()
-		rw := &auditWriter{ResponseWriter: w, engine: e, ctx: ctx}
+		rw := &auditWriter{ResponseWriter: w, engine: e, ctx: ctx, application: isHTTP}
 		r = r.WithContext(ctx)
 		if permission == "deploy" && !isAdmin {
 			if err := guardDocker(r); err != nil {
@@ -416,6 +431,7 @@ func (e *Engine) Wrap(next http.Handler) http.Handler {
 }
 
 type auditWriter struct {
+	application bool
 	http.ResponseWriter
 	status int
 	engine *Engine
@@ -448,7 +464,7 @@ func (w *auditWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 		conn.Close()
 		return nil, nil, errors.New("access revoked")
 	}
-	w.engine.connections[conn] = true
+	w.engine.connections[conn] = w.application
 	w.engine.mu.Unlock()
 	tracked := &trackedConn{Conn: conn, engine: w.engine}
 	go func() { <-w.ctx.Done(); tracked.Close() }()
