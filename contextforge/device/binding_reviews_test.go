@@ -1,7 +1,7 @@
 package accesscontrol
 
 import (
-	"context"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -26,7 +26,7 @@ func TestReviewedCIDRs(t *testing.T) {
 	}
 }
 
-func TestConsoleBindingNetworksAndAudit(t *testing.T) {
+func TestLocalBindingNetworksAndAudit(t *testing.T) {
 	e, _ := setup(t)
 	b := Binding{ID: "review", Domain: "billing.example.test", BasePath: "/", Public: true,
 		Project: "project", Workload: "billing",
@@ -37,11 +37,11 @@ func TestConsoleBindingNetworksAndAudit(t *testing.T) {
 	if err := e.saveBindingsLocked([]Binding{b}); err != nil {
 		t.Fatal(err)
 	}
-	h := consoleDeviceAPI(e, func(context.Context, string) (string, bool) { return "operator@example.test", true })
+	h := e.AdminHandler()
 	request := func(method, path, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.RemoteAddr = "127.0.0.1:1234"
-		r.Header.Set("Authorization", "Bearer synthetic")
+		r.Header.Set("Authorization", "Bearer "+strings.Repeat("s", 48))
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		return w
@@ -59,13 +59,16 @@ func TestConsoleBindingNetworksAndAudit(t *testing.T) {
 	approve(revision, `["192.168.13.0/24"]`, 409)
 	approve(revision+1, `["192.168.12.17/32"]`, 204)
 	audit := request("GET", "/api/audit", "")
-	var entries []Audit
-	if audit.Code != 200 || json.Unmarshal(audit.Body.Bytes(), &entries) != nil {
+	if audit.Code != 200 {
 		t.Fatalf("audit response: %d %s", audit.Code, audit.Body)
 	}
-	for _, event := range entries {
+	for _, line := range bytes.Split(bytes.TrimSpace(audit.Body.Bytes()), []byte("\n")) {
+		var event Audit
+		if err := json.Unmarshal(line, &event); err != nil {
+			t.Fatal(err)
+		}
 		if event.Action == "binding.networks.update" && event.Decision == "complete" &&
-			event.Actor == "operator@example.test" && event.Target == "billing.example.test/" &&
+			event.Actor == "local-admin" && event.Target == "billing.example.test/" &&
 			event.PreviousCIDRs != nil && reflect.DeepEqual(*event.PreviousCIDRs, []string{"192.168.12.0/24"}) &&
 			event.CIDRs != nil && reflect.DeepEqual(*event.CIDRs, []string{"192.168.12.17/32"}) {
 			return

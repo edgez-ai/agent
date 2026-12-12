@@ -2,6 +2,7 @@
 import importlib
 import json
 import os
+import secrets
 import re
 from pathlib import Path
 import signal
@@ -12,7 +13,6 @@ import time
 from urllib.parse import urlsplit
 
 AGENT = Path("/opt/edgez-agent")
-UI = "/opt/edgez-console"
 DATA = Path("/var/lib/contextforge")
 SHARED_DATA = Path("/data")
 REDIS_URL = "redis://127.0.0.1:6379/0"
@@ -107,11 +107,11 @@ def load_settings(config_path=CONFIG, shared_data=SHARED_DATA):
     configured = config_path.is_file()
     config = json.loads(config_path.read_text()) if configured else {}
     agent_env = os.environ.copy()
-    console_origin = agent_env.setdefault("EDGEZ_CONSOLE_ORIGIN", "https://localhost:9081")
+    console_origin = agent_env.get("EDGEZ_ACCESS_UI_ORIGIN", "https://localhost:9081")
     origin = urlsplit(console_origin)
     if (origin.scheme != "https" or not origin.hostname or origin.username is not None
             or origin.path or origin.query or origin.fragment):
-        raise ValueError("EDGEZ_CONSOLE_ORIGIN must be the exact HTTPS management origin")
+        raise ValueError("EDGEZ_ACCESS_UI_ORIGIN must be the exact HTTPS management origin")
     options = config.get("gateway", {})
     if urlsplit(options.get("APP_DOMAIN", "")).hostname == origin.hostname:
         raise ValueError("The device console and ERP require separate hostnames for cookie isolation")
@@ -121,6 +121,19 @@ def load_settings(config_path=CONFIG, shared_data=SHARED_DATA):
         if (shared_data / "agent_edge_key").exists() or (shared_data / "edgez-access").exists():
             raise ValueError("Existing Agent state requires the legacy device configuration before upgrade")
         agent_env["DATA_PATH"] = str(private_directory(shared_data / "agent", 0))
+    if "EDGEZ_ACCESS_ADMIN_TOKEN_FILE" not in agent_env:
+        private = private_directory(shared_data / "local-management", 0)
+        token = private / "admin-token"
+        if not token.exists():
+            with tempfile.NamedTemporaryFile(mode="w", dir=private) as temporary:
+                temporary.write(secrets.token_urlsafe(48) + "\n")
+                temporary.flush()
+                os.fsync(temporary.fileno())
+                try:
+                    os.link(temporary.name, token)
+                except FileExistsError:
+                    pass
+        agent_env["EDGEZ_ACCESS_ADMIN_TOKEN_FILE"] = str(token)
     data = DATA if configured and os.path.ismount(DATA) else shared_data / "contextforge"
     data = private_directory(data, 10001)
     redis_url = config.get("redis_url", REDIS_URL)
@@ -150,20 +163,10 @@ def main():
         "DATABASE_URL": f"sqlite:///{data}/contextforge.db",
         "EDGEZ_CONTEXTFORGE_DATA": str(data), "FORWARDED_ALLOW_IPS": "127.0.0.1",
     }
-    console = worker_env | {
-        "HOST": "127.0.0.1", "PORT": "3000", "NODE_ENV": "production",
-        "CONTEXTFORGE_URL": "http://127.0.0.1:4446", "COOKIE_SECURE": "true",
-        "PUBLIC_ORIGIN": console_origin, "LOG_LEVEL": "warn",
-        "REDIS_URL": redis_url, "REDIS_KEY_PREFIX": "edgez-device-console",
-        "SESSION_TTL_SECONDS": "3600", "SSO_ENABLED": "false", "TRUST_PROXY": "false",
-    }
-    oidc = oidc_environment(oidc_options)
-    gateway.update(oidc)
-    console.update(oidc)
+    gateway.update(oidc_environment(oidc_options))
     children = {}
     workers = {
         "ContextForge": ([sys.executable, "/app/edgez-entrypoint.py"], "/app", gateway, 10001),
-        "ContextForge UI": (["/usr/local/bin/node", "dist/index.js"], UI, console, 10002),
     }
     if redis_data is not None:
         workers = {"Redis": (["/usr/local/bin/redis-server", "--bind", "127.0.0.1",

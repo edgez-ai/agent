@@ -14,7 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"slices"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -78,7 +78,7 @@ func BackgroundAllowed(permission, target string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	decision := "deny"
-	if e.policy.RemoteEnabled && slices.Contains(e.policy.BackgroundPermissions, permission) {
+	if e.policy.allowsBackground(permission) {
 		decision = "allow"
 	}
 	if err := e.recordLocked(Audit{Actor: "cloud-system", Action: permission, Target: target, Decision: decision}); err != nil {
@@ -158,6 +158,9 @@ func (e *Engine) updateAs(p Policy, actor string) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.policy.RemoteReadOnly && strings.HasPrefix(actor, "integration:") {
+		return errors.New("remote management is read-only")
+	}
 	if p.Revision != e.policy.Revision {
 		return errors.New("policy changed; reload before saving")
 	}
@@ -187,14 +190,21 @@ func (e *Engine) updateAs(p Policy, actor string) error {
 	if err != nil {
 		return err
 	}
+	previous := e.policy
+	previous.Revision = p.Revision
+	previous.RemoteReadOnly = p.RemoteReadOnly
+	previous.PauseBackground = p.PauseBackground
+	previous.AllowCloudPolicyEdits = p.AllowCloudPolicyEdits
 	e.policy = p
-	for _, cancel := range e.active {
-		cancel()
+	if !reflect.DeepEqual(previous, p) {
+		for _, cancel := range e.active {
+			cancel()
+		}
+		for conn := range e.connections {
+			conn.Close()
+		}
+		e.limits = map[string]window{}
 	}
-	for conn := range e.connections {
-		conn.Close()
-	}
-	e.limits = map[string]window{}
 	return e.recordLocked(Audit{Actor: actor, Action: "policy.update", Target: "local-policy", Decision: "complete"})
 }
 
@@ -263,6 +273,10 @@ func (e *Engine) authenticateLocked(r *http.Request) (edgeaccess.Claims, error) 
 
 func (e *Engine) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() == "/edgez/http/_management" {
+			e.cloudManagement(w, r)
+			return
+		}
 		if r.URL.Path == "/edgez/http/_bindings" {
 			e.bindingCloud(w, r)
 			return

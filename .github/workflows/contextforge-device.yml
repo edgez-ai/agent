@@ -2,7 +2,7 @@ name: Agent with ContextForge
 on:
   workflow_dispatch:
   push:
-    branches: [develop, codex/contextforge-agent]
+    branches: [develop, codex/contextforge-agent, codex/console-agent-management]
   pull_request:
     paths:
       - contextforge/**
@@ -50,12 +50,6 @@ jobs:
           ref: 0fa764dc81c76bb7914d65d8e62b026d7c746899
           path: server-ce
           persist-credentials: false
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          repository: contextforge-org/contextforge-web-ui
-          ref: 48fa90958f18655ec4a18ecfa3398308f7f69a2d
-          path: upstream-ui
-          persist-credentials: false
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: agent/go.mod
@@ -65,10 +59,6 @@ jobs:
           python3 -m unittest discover -s agent/contextforge/device -q
           python3 agent/contextforge/device/patch-agent.py agent
           (cd agent && go test -race ./accesscontrol && make agent credential-helper healthy PLATFORM=linux ARCH="$PLATFORM_ARCH")
-      - name: Build the integrated ContextForge UI
-        run: |
-          python3 agent/contextforge/web-ui/patch.py upstream-ui --device-console
-          docker build --build-arg VCS_REF="$GITHUB_SHA" -t edgez-device-console:ci upstream-ui
       - name: Build the native gateway from the ContextForge fork
         run: |
           test "$(uname -m)" = "$HOST_ARCH"
@@ -120,16 +110,14 @@ jobs:
       - name: Build and verify unified image
         run: |
           docker build -f agent/contextforge/device/Dockerfile --build-arg GATEWAY_IMAGE=edgez-contextforge:ci \
-            --build-arg CONSOLE_IMAGE=edgez-device-console:ci -t edgez-device:ci agent
+            -t edgez-device:ci agent
           test "$(docker image inspect edgez-device:ci --format '{{.Architecture}}')" = "$PLATFORM_ARCH"
           docker run --rm --network none edgez-device:ci --help
-          docker run --rm --network none --user 10001:10001 --entrypoint python3 edgez-device:ci \
-            /opt/edgez-agent/unprivileged.py /usr/local/bin/node --version
-          for uid in 10001 10002; do
-            docker run --rm --network none --user "$uid:$uid" \
-              -v /var/run/docker.sock:/var/run/docker.sock --entrypoint python3 edgez-device:ci \
-              /opt/edgez-agent/unprivileged.py /usr/local/bin/node --version
-          done
+          docker run --rm --network none --user 10001:10001 --entrypoint sh edgez-device:ci \
+            -c 'python3 /opt/edgez-agent/unprivileged.py "$(command -v python3)" --version'
+          docker run --rm --network none --user 10001:10001 \
+            -v /var/run/docker.sock:/var/run/docker.sock --entrypoint sh edgez-device:ci \
+            -c 'python3 /opt/edgez-agent/unprivileged.py "$(command -v python3)" --version'
 
       - name: Verify the Docker enrollment command on a fresh volume
         run: |
@@ -146,7 +134,7 @@ jobs:
                 docker logs --tail 50 edgez-fresh
                 return 1
               fi
-              if docker exec edgez-fresh python3 -c 'import glob, httpx, ssl; cert = glob.glob("/data/console-tls-localhost/ui.crt")[0]; client = httpx.Client(verify=ssl.create_default_context(cafile=cert), trust_env=False); client.get("https://localhost:9081/healthz").raise_for_status(); result = client.get("http://127.0.0.1:4446/tools"); assert result.status_code == 401' &&
+              if docker exec edgez-fresh python3 -c 'import glob, httpx, ssl; cert = glob.glob("/data/console-tls-localhost/ui.crt")[0]; client = httpx.Client(verify=ssl.create_default_context(cafile=cert), trust_env=False); response = client.get("https://localhost:9081/"); response.raise_for_status(); assert "remote-readonly" in response.text; assert client.get("https://localhost:9081/api/policy").status_code == 401; result = client.get("http://127.0.0.1:4446/tools"); assert result.status_code == 401' &&
                  docker exec edgez-fresh test -f /data/contextforge/secrets.json &&
                  docker exec edgez-fresh redis-cli ping | grep -Fxq PONG; then
                 return 0
@@ -157,11 +145,11 @@ jobs:
             return 1
           }
           ready
-          before=$(docker exec edgez-fresh sha256sum /data/contextforge/secrets.json /data/console-tls-localhost/ui.crt)
+          before=$(docker exec edgez-fresh sha256sum /data/contextforge/secrets.json /data/console-tls-localhost/ui.crt /data/local-management/admin-token)
           test "$(docker exec edgez-fresh redis-cli SET edgez-ci-persistence test)" = OK
           docker restart edgez-fresh
           ready
-          test "$before" = "$(docker exec edgez-fresh sha256sum /data/contextforge/secrets.json /data/console-tls-localhost/ui.crt)"
+          test "$before" = "$(docker exec edgez-fresh sha256sum /data/contextforge/secrets.json /data/console-tls-localhost/ui.crt /data/local-management/admin-token)"
           test "$(docker exec edgez-fresh redis-cli GET edgez-ci-persistence)" = test
           docker rm -f edgez-fresh
           docker volume rm edgez-fresh-data
@@ -179,7 +167,7 @@ jobs:
           path: edgez-device-${{ matrix.arch }}.tar.gz*
           compression-level: 0
       - name: Publish the verified all-in-one Agent image
-        if: github.repository == 'edgez-ai/agent' && github.event_name == 'push' && github.ref == 'refs/heads/codex/contextforge-agent'
+        if: github.repository == 'edgez-ai/agent' && github.event_name == 'push' && (github.ref == 'refs/heads/codex/contextforge-agent' || github.ref == 'refs/heads/codex/console-agent-management')
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: |
@@ -192,7 +180,7 @@ jobs:
           docker buildx imagetools inspect "$image" >> "$GITHUB_STEP_SUMMARY"
   publish:
     needs: device
-    if: github.repository == 'edgez-ai/agent' && github.event_name == 'push' && github.ref == 'refs/heads/codex/contextforge-agent'
+    if: github.repository == 'edgez-ai/agent' && github.event_name == 'push' && (github.ref == 'refs/heads/codex/contextforge-agent' || github.ref == 'refs/heads/codex/console-agent-management')
     runs-on: ubuntu-24.04
     permissions:
       packages: write

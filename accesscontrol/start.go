@@ -101,7 +101,7 @@ func BackgroundOperation(permission, target string) (context.Context, func(error
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	decision := "deny"
-	if e.policy.RemoteEnabled && slices.Contains(e.policy.BackgroundPermissions, permission) && (permission != "deploy" || slices.Contains(e.policy.BackgroundPermissions, "admin")) {
+	if e.policy.allowsBackground(permission) && (permission != "deploy" || slices.Contains(e.policy.BackgroundPermissions, "admin")) {
 		decision = "allow"
 	}
 	e.sequence++

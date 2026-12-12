@@ -74,7 +74,7 @@ function renderEndpoints() {
 }
 function render() {
   policy.grants ||= []; policy.endpoints ||= []; policy.backgroundPermissions ||= [];
-  $('remote').checked = policy.remoteEnabled; $('public-key').value = policy.cloudPublicKey;
+  $('remote').checked = policy.remoteEnabled; $('remote-readonly').checked = policy.remoteReadOnly; $('pause-background').checked = policy.pauseBackground; $('cloud-policy-edits').checked = policy.allowCloudPolicyEdits; $('public-key').value = policy.cloudPublicKey;
   $('status').textContent = policy.remoteEnabled ? 'Remote access enabled' : 'Remote access blocked';
   $('revision').textContent = `Saved revision ${policy.revision}`;
   renderGrants(); renderEndpoints(); $('background').replaceChildren(); checks($('background'), policy.backgroundPermissions, (name, enabled) => toggleValue(policy.backgroundPermissions, name, enabled));
@@ -84,11 +84,14 @@ function run(action) { return async (event) => { if (event) event.preventDefault
 $('login-form').onsubmit = run(async () => { token = $('token').value; await api('/api/session', {method: 'POST'}); await load(); $('token').value = ''; $('login').hidden = true; $('settings').hidden = false; message('Local settings unlocked.'); });
 $('lock').onclick = () => { token = ''; policy = null; $('integration-code').textContent=''; $('lan-token').value=''; $('integration-list').replaceChildren(); $('lan-routes').replaceChildren(); $('settings').hidden = true; $('login').hidden = false; $('audit-content').textContent = ''; $('audit-rows').replaceChildren(); auditText = ''; $('public-key').value = ''; $('grants').replaceChildren(); $('endpoints').replaceChildren(); $('background').replaceChildren(); $('binding-requests').replaceChildren(); $('status').textContent = 'Locked'; message('Settings locked.'); };
 $('remote').onchange = () => policy.remoteEnabled = $('remote').checked;
+$('remote-readonly').onchange = () => policy.remoteReadOnly = $('remote-readonly').checked;
+$('pause-background').onchange = () => policy.pauseBackground = $('pause-background').checked;
+$('cloud-policy-edits').onchange = () => policy.allowCloudPolicyEdits = $('cloud-policy-edits').checked;
 $('public-key').oninput = () => policy.cloudPublicKey = $('public-key').value.trim();
 $('add-grant').onclick = () => { policy.grants.push({principal: '', permissions: []}); renderGrants(); };
 $('add-endpoint').onclick = () => { policy.endpoints.push({id: '', enabled: false, upstream: '', principals: [], methods: ['GET', 'HEAD'], allowPaths: ['/'], denyPaths: [], cidrs: [], requireHTTPS: true, ratePerMinute: 120, maxBodyBytes: 1048576, timeoutSeconds: 30}); renderEndpoints(); };
 $('reload').onclick = run(async () => { await load(); message('Saved policy reloaded.'); });
-$('save').onclick = run(async () => { const response = await api('/api/policy', {method: 'PUT', body: JSON.stringify(policy)}); policy = await response.json(); render(); message('Policy saved. Existing remote sessions were disconnected.'); });
+$('save').onclick = run(async () => { const response = await api('/api/policy', {method: 'PUT', body: JSON.stringify(policy)}); policy = await response.json(); render(); message('Policy saved.'); });
 let auditText = '';
 $('refresh-audit').onclick = run(async () => { auditText = await (await api('/api/audit')).text(); const lines = auditText.split('\n').filter(Boolean).slice(-200); $('audit-content').textContent = lines.join('\n'); $('audit-rows').replaceChildren();
   for (const line of lines.slice().reverse()) {
