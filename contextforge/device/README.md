@@ -21,8 +21,9 @@ key, or trust the certificate generated for that origin.
 
 In **Cloud connection**, pin the cloud public key shown with the enrollment
 command and grant the cloud management identity the permissions intended for
-that device. Grant `inspect` to read settings and `admin` to change basic
-settings. To delegate edits to Docker access grants, also enable
+that device. Grant `inspect` to read settings. Set the **Console management principal** to
+the specific Portainer user used by the Platform controller to grant it settings
+access independently of Docker permissions. To delegate edits to Docker access grants, also enable
 **Allow cloud administrators to edit Docker access grants** locally.
 
 ## Settings read-only mode

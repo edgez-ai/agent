@@ -65,6 +65,7 @@ type Endpoint struct {
 
 type Policy struct {
 	Revision              uint64     `json:"revision"`
+	ManagementPrincipal   string     `json:"managementPrincipal"`
 	AllowCloudPolicyEdits bool       `json:"allowCloudPolicyEdits"`
 	RemoteReadOnly        bool       `json:"remoteReadOnly"`
 	PauseBackground       bool       `json:"pauseBackground"`
@@ -76,6 +77,9 @@ type Policy struct {
 }
 
 func (p Policy) Validate() error {
+	if p.ManagementPrincipal != "" && (!strings.HasPrefix(p.ManagementPrincipal, "user:") || !validPrincipal(p.ManagementPrincipal)) {
+		return errors.New("Agent management requires a specific Portainer user principal")
+	}
 	if p.CloudPublicKey != "" {
 		if _, err := edgeaccess.PublicKey(p.CloudPublicKey); err != nil {
 			return fmt.Errorf("cloud public key: %w", err)

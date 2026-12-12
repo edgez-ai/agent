@@ -13,7 +13,8 @@ import (
 func TestCloudSettingsReadOnlyKeepsDockerAndBackgroundGrants(t *testing.T) {
 	e, signer := setup(t)
 	p := e.Policy()
-	p.Grants[0].Permissions = append(p.Grants[0].Permissions, "admin", "operate")
+	p.ManagementPrincipal = "user:1"
+	p.Grants[0].Permissions = append(p.Grants[0].Permissions, "operate")
 	p.BackgroundPermissions = []string{"deploy", "admin"}
 	if err := e.Update(p); err != nil {
 		t.Fatal(err)

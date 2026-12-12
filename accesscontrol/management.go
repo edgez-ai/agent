@@ -5,6 +5,10 @@ import (
 	"slices"
 )
 
+func (p Policy) canManageSettings(actor string) bool {
+	return p.RemoteEnabled && p.ManagementPrincipal != "" && p.ManagementPrincipal == actor
+}
+
 func (p Policy) allowsBackground(permission string) bool {
 	return p.RemoteEnabled && slices.Contains(p.BackgroundPermissions, permission) &&
 		(permission == "inspect" || permission == "logs" || !p.PauseBackground)
@@ -25,7 +29,7 @@ func (e *Engine) cloudManagement(w http.ResponseWriter, r *http.Request) {
 	e.mu.Lock()
 	claims, err := e.authenticateLocked(r)
 	p := e.policy
-	isAdmin := p.allows(claims, "admin")
+	isAdmin := p.canManageSettings(claims.Actor) || p.allows(claims, "admin")
 	canEdit := !p.RemoteReadOnly && isAdmin
 	allowed := err == nil && (p.allows(claims, "inspect") || isAdmin) &&
 		(r.Method == http.MethodGet || (r.Method == http.MethodPut && canEdit))
@@ -85,14 +89,15 @@ func (e *Engine) cloudManagement(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p = e.Policy()
-		canEdit = !p.RemoteReadOnly && p.allows(claims, "admin")
+		isAdmin = p.canManageSettings(claims.Actor) || p.allows(claims, "admin")
+		canEdit = !p.RemoteReadOnly && isAdmin
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	settings := managementSettings{
 		Revision: p.Revision, RemoteReadOnly: p.RemoteReadOnly, PauseBackground: p.PauseBackground,
 		CanEdit: canEdit, CanEditGrants: canEdit && p.AllowCloudPolicyEdits,
 	}
-	if p.AllowCloudPolicyEdits && p.allows(claims, "admin") {
+	if p.AllowCloudPolicyEdits && isAdmin {
 		grants := append([]Grant{}, p.Grants...)
 		settings.Grants = &grants
 	}

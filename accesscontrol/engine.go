@@ -200,6 +200,7 @@ func (e *Engine) updateAs(p Policy, actor string) error {
 	previous.RemoteReadOnly = p.RemoteReadOnly
 	previous.PauseBackground = p.PauseBackground
 	previous.AllowCloudPolicyEdits = p.AllowCloudPolicyEdits
+	previous.ManagementPrincipal = p.ManagementPrincipal
 	e.policy = p
 	if !reflect.DeepEqual(previous, p) {
 		// Docker grants do not authorize application traffic. Keep those

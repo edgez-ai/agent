@@ -74,7 +74,7 @@ function renderEndpoints() {
 }
 function render() {
   policy.grants ||= []; policy.endpoints ||= []; policy.backgroundPermissions ||= [];
-  $('remote').checked = policy.remoteEnabled; $('remote-readonly').checked = policy.remoteReadOnly; $('pause-background').checked = policy.pauseBackground; $('cloud-policy-edits').checked = policy.allowCloudPolicyEdits; $('public-key').value = policy.cloudPublicKey;
+  $('remote').checked = policy.remoteEnabled; $('remote-readonly').checked = policy.remoteReadOnly; $('pause-background').checked = policy.pauseBackground; $('cloud-policy-edits').checked = policy.allowCloudPolicyEdits; $('management-principal').value = policy.managementPrincipal ?? ''; $('public-key').value = policy.cloudPublicKey;
   $('status').textContent = policy.remoteEnabled ? 'Remote access enabled' : 'Remote access blocked';
   $('revision').textContent = `Saved revision ${policy.revision}`;
   renderGrants(); renderEndpoints(); $('background').replaceChildren(); checks($('background'), policy.backgroundPermissions, (name, enabled) => toggleValue(policy.backgroundPermissions, name, enabled));
@@ -87,6 +87,7 @@ $('remote').onchange = () => policy.remoteEnabled = $('remote').checked;
 $('remote-readonly').onchange = () => policy.remoteReadOnly = $('remote-readonly').checked;
 $('pause-background').onchange = () => policy.pauseBackground = $('pause-background').checked;
 $('cloud-policy-edits').onchange = () => policy.allowCloudPolicyEdits = $('cloud-policy-edits').checked;
+$('management-principal').oninput = () => policy.managementPrincipal = $('management-principal').value.trim();
 $('public-key').oninput = () => policy.cloudPublicKey = $('public-key').value.trim();
 $('add-grant').onclick = () => { policy.grants.push({principal: '', permissions: []}); renderGrants(); };
 $('add-endpoint').onclick = () => { policy.endpoints.push({id: '', enabled: false, upstream: '', principals: [], methods: ['GET', 'HEAD'], allowPaths: ['/'], denyPaths: [], cidrs: [], requireHTTPS: true, ratePerMinute: 120, maxBodyBytes: 1048576, timeoutSeconds: 30}); renderEndpoints(); };
