@@ -186,6 +186,26 @@ for imports in (
     replace("src/components/layout/Header.tsx", imports)
 replace("src/components/layout/Header.tsx", "        <HeaderQuickNav />\n")
 
+replace("src/pages/Servers.tsx", '''  // Initialize state based on URL parameter to avoid flicker
+  const [isFormOpen, setIsFormOpen] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("openForm") === "true";
+  });''', '  const [isFormOpen, setIsFormOpen] = useState(false);')
+replace("src/pages/Servers.tsx", '''          {servers.length > 0 ? (''', '''          {!error && servers.length === 0 && !canCreateServer && (
+            <section className="space-y-4">
+              <h1 className="text-base font-semibold text-foreground">
+                {intl.formatMessage({ id: "mcpServer.title" })}
+              </h1>
+              <p className="rounded-lg border border-border p-6 text-sm text-muted-foreground">
+                {intl.formatMessage({
+                  id: "appwrite.mcpServers.empty",
+                  defaultMessage: "No MCP servers are registered in this organization’s ContextForge catalog.",
+                })}
+              </p>
+            </section>
+          )}
+          {servers.length > 0 ? (''')
+
 auth = root / "src/auth/AuthContext.tsx"
 source = auth.read_text()
 start = source.index("if (data.authenticated && data.user)")
